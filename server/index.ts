@@ -29,7 +29,7 @@ const naka=nakaMode&&apiUrl&&serverKey?createNakaPlatform({apiUrl,serverKey,stor
 if(naka){void naka.flushPending().catch(logResults);setInterval(()=>void naka.flushPending().catch(logResults),60_000).unref();}
 function logResults(){console.error('Naka result storage or delivery failed');}
 
-const mime:Record<string,string>={'.glb':'model/gltf-binary','.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png','.woff2':'font/woff2'};
+const mime:Record<string,string>={'.glb':'model/gltf-binary','.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.jpg':'image/jpeg','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2'};
 async function serve(req:IncomingMessage,res:ServerResponse) {
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
   const path = decodeURIComponent(new URL(req.url??'/', 'http://local').pathname);

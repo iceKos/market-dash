@@ -2,11 +2,16 @@ import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS } from '../shared/game.ts';
 import { MATCH_STAGES, STAGE_SPIN_MS } from '../shared/match-setup.ts';
 import type { SetupPhase, SetupSnapshot } from '../shared/match-setup.ts';
+import type { StageId } from '../shared/game.ts';
 
-const stageIcons = ['☀', '☾', '🌸'];
+function stagePreview(stage: StageId) {
+  return import.meta.env.BASE_URL + 'art/stage-previews/' + stage + '.webp';
+}
 
 export function createMatchSetup(root: HTMLElement, pick: (index: number) => void) {
   const title = root.querySelector<HTMLElement>('#setup-title')!;
+  const selectedStage = root.querySelector<HTMLElement>('#setup-stage')!;
+  const selectedPreview = root.querySelector<HTMLImageElement>('#setup-stage-preview')!;
   const stageName = root.querySelector<HTMLElement>('#setup-stage-name')!;
   const status = root.querySelector<HTMLElement>('#setup-status')!;
   const roster = root.querySelector<HTMLUListElement>('#setup-roster')!;
@@ -22,11 +27,17 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
   let animation: Animation | undefined;
 
   MATCH_STAGES.forEach((stage, index) => {
-    const label = document.createElement('div');
+    const sector = document.createElement('div');
+    sector.className = 'wheel-sector';
+    sector.style.setProperty('--angle', (index * 120 + 60) + 'deg');
+    const image = new Image();
+    image.alt = '';
+    image.src = stagePreview(stage);
+    const label = document.createElement('span');
     label.className = 'wheel-label';
-    label.style.setProperty('--angle', (index * 120 + 60) + 'deg');
-    label.textContent = stageIcons[index] + ' ' + ARENAS[stage].name;
-    wheel.append(label);
+    label.textContent = ARENAS[stage].name;
+    sector.append(image, label);
+    wheel.append(sector);
   });
 
   const cards = CHARACTERS.map((character, index) => {
@@ -70,7 +81,7 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       roster.hidden = !waiting;
       spin.hidden = next.phase !== 'spinning';
       select.hidden = !selecting;
-      stageName.hidden = !selecting;
+      selectedStage.hidden = !selecting;
 
       if (waiting) {
         title.textContent = 'Waiting for your party';
@@ -92,6 +103,8 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
         }
       } else if (selecting && next.stage) {
         title.textContent = 'Choose your character';
+        const preview = stagePreview(next.stage);
+        if (selectedPreview.getAttribute('src') !== preview) selectedPreview.src = preview;
         stageName.textContent = ARENAS[next.stage].name;
         for (const [index, {button, owner}] of cards.entries()) {
           const player = next.players.find(candidate => candidate.character === index);
@@ -112,7 +125,7 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       snapshot = undefined;
       lastPhase = undefined;
       animation?.cancel();
-      spin.hidden = select.hidden = roster.hidden = stageName.hidden = true;
+      spin.hidden = select.hidden = roster.hidden = selectedStage.hidden = true;
       title.textContent = 'Match cancelled';
       status.setAttribute('role','status');
       status.textContent = message;
