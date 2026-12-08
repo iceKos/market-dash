@@ -5,8 +5,8 @@ import { market } from './scene.ts';
 import { createMatchSetup } from './match-setup.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
-import type { StageId } from '../shared/game.ts';
-import { DASHING, HIT_TAKEN, HIT_LANDED, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
+import type { FlashSale, StageId } from '../shared/game.ts';
+import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
 import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
 import type { Blast, PowerPickup, PowerStatus } from '../shared/powerups.ts';
 import type { Driver } from '../shared/protocol.ts';
@@ -86,6 +86,7 @@ let touchX=0,touchZ=0;
 let powerStatus:PowerStatus = [0, 0, 0, PowerKind.Speed, false];
 let powerNoticeUntil=0;
 let powerNotice='';
+let flashSale:FlashSale|undefined;
 let audioSnapshotReady=false;
 let lastCountdown=Infinity;
 let knownBlasts=new Set<number>();
@@ -94,7 +95,7 @@ let lastScore=0;
 let view:ReturnType<typeof market>|undefined;
 try{view=market(el('scene'));}
 catch{el('notice').textContent='Your browser could not display the game.';}
-type UI = {players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[]};
+type UI = {players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];flashSale?:FlashSale};
 function text(id:string,value:string){el(id).textContent=value;}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
 const matchSetup = createMatchSetup(el('match-setup'), character => write({type:'pick-character',character}));
@@ -122,6 +123,7 @@ function mode(next:typeof phase){
   if(next!=='playing'){
     held.clear();touchX=touchZ=0;dash=false;localDashUntil=0;
     powerStatus=[0, 0, 0, PowerKind.Speed, false];powerNoticeUntil=0;
+    flashSale=undefined;el('flash-sale').hidden=true;
   }
 }
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
@@ -313,11 +315,17 @@ function updateUI(msg:UI){
     powerStatus=nextPower;
   }
   if(phase==='playing')audioSnapshotReady=true;
-  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts);
+  if(msg.flashSale && msg.flashSale[1]!==flashSale?.[1]){
+    text('flash-sale-shop','Flash Sale · '+arena.shelves[msg.flashSale[0]].label);
+    if(audioSnapshotReady)audio.play('boost');
+  }
+  flashSale=msg.flashSale;
+  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale);
 }
 function visualPrediction(player:Driver, now:number){
   const visual={...player};
-  const elapsed=Math.min(1/TICK_RATE,Math.max(0,(now-predictionAt)/1000));
+  const knockedBack = Boolean(player.flags & KNOCKBACK);
+  const elapsed=Math.min((knockedBack ? 2 : 1)/TICK_RATE,Math.max(0,(now-(knockedBack ? receivedAt : predictionAt))/1000));
   moveDriver(visual,visual.vx*elapsed,visual.vz*elapsed,arena);
   return visual;
 }
@@ -326,7 +334,9 @@ function state(bytes:ArrayBuffer){
   const data=new DataView(bytes), mask=data.getUint8(7), keyframe=Boolean(data.getUint8(8)&1);
   if(data.getUint8(0)!==STATE||bytes.byteLength!==HEADER+RECORD*mask.toString(2).replace(/0/g,'').length)return;
   if(!keyframe&&data.getUint16(3,true)!==baseline){write({type:'resync'});return;}
-  serverTick=data.getUint16(1,true);receivedAt=performance.now();baseline=serverTick;
+  const now = performance.now();
+  const before = predicted && visualPrediction(predicted, now);
+  serverTick=data.getUint16(1,true);receivedAt=now;baseline=serverTick;
   if(keyframe)current.clear();
   let offset=HEADER;
   for(let i=0;i<6;i++)if(mask&1<<i){current.set(i,readDriver(data,offset));offset+=RECORD;}
@@ -340,20 +350,27 @@ function state(bytes:ArrayBuffer){
     lastSoundFlags=self.flags;
     pending=pending.filter(input=>{const delta=(input.seq-ack)&65535;return delta>0&&delta<32768;});
     const correction={...self};
-    for(const input of pending){
-      const replay={...correction,heading:input.heading};
-      moveDriver(replay,input.x*WALK_SPEED/TICK_RATE,input.z*WALK_SPEED/TICK_RATE,arena);
-      correction.x=replay.x;
-      correction.z=replay.z;
+    if (self.flags & KNOCKBACK) {
+      pending.length = 0;
+      localDashUntil = 0;
+    } else {
+      for(const input of pending){
+        const replay={...correction,heading:input.heading};
+        moveDriver(replay,input.x*WALK_SPEED/TICK_RATE,input.z*WALK_SPEED/TICK_RATE,arena);
+        correction.x=replay.x;
+        correction.z=replay.z;
+      }
     }
-    if(predicted){
-      const before=visualPrediction(predicted,receivedAt);
+    if(before && !((self.flags ^ before.flags) & KNOCKBACK)){
       const after=visualPrediction(correction,receivedAt);
       correctionX+=before.x-after.x;
       correctionZ+=before.z-after.z;
-      // Keep real redisplacements immediate. Blend only ordinary prediction error.
+      // Blend small prediction errors and keep large displacements immediate.
       if(Math.hypot(correctionX,correctionZ)>.65)correctionX=correctionZ=0;
-    }else predictionAt=receivedAt;
+    }else {
+      predictionAt=receivedAt;
+      correctionX=correctionZ=0;
+    }
     predicted=correction;
   }
   const previous=samples.at(-1);
@@ -377,7 +394,8 @@ function control(now:number){
   const tickAt=nextInput ? Math.max(nextInput,now-TICK_MS) : now;
   nextInput=tickAt+TICK_MS;
   const self=predicted;
-  if(dash&&self&&serverTick>=self.dash&&now>=localDashUntil&&driverCheckoutLane(self,arena)<0){
+  const knockedBack = Boolean(self && self.flags & KNOCKBACK);
+  if(dash&&self&&!knockedBack&&serverTick>=self.dash&&now>=localDashUntil&&driverCheckoutLane(self,arena)<0){
     if(a.x||a.z)self.heading=Math.atan2(a.x,a.z);
     localDashUntil=now+300;
   }
@@ -386,7 +404,7 @@ function control(now:number){
     active.send(encodeInput(sequence,serverTick,a.x,a.z,dash));
     lastAxes=signature;lastSent=now;dash=false;
   }
-  if(!self)return;
+  if(!self||knockedBack)return;
   const boosting=now<localDashUntil;
   if(!boosting&&(a.x||a.z))self.heading=Math.atan2(a.x,a.z);
   const speed = serverTick < powerStatus[0] ? SPEED_MULTIPLIER : 1;
@@ -440,6 +458,10 @@ function frame(now:number){
     dashButton.classList.toggle('cooldown',cooldown>0);
     dashButton.style.setProperty('--dash-angle', (Math.min(1,cooldown/(5*TICK_RATE))*360)+'deg');
     dashButton.querySelector('small')!.textContent=cooldown>0?(cooldown/TICK_RATE).toFixed(1)+'s':'Dash';
+    const saleSeconds=flashSale ? Math.max(0,Math.ceil((flashSale[1]-estimated)/TICK_RATE)) : 0;
+    el('flash-sale').hidden=saleSeconds===0;
+    const saleCountdown=el('flash-sale-seconds');
+    if(saleSeconds && saleCountdown.textContent!==saleSeconds+'s')saleCountdown.textContent=saleSeconds+'s';
     const effects:string[]=[];
     if(powerStatus[0]>estimated)effects.push('⚡ Boost '+Math.ceil((powerStatus[0]-estimated)/TICK_RATE)+'s');
     if(powerStatus[1]>estimated)effects.push('🛡️ Shield '+Math.ceil((powerStatus[1]-estimated)/TICK_RATE)+'s');

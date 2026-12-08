@@ -399,3 +399,21 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
 @media (max-width: 640px) {
   .scores li.own span { max-width: 6ch }
 }
+
+#flash-sale {
+  position: absolute; top: calc(var(--edge) + clamp(62px, 6.5vw, 98px));
+  left: 50%; transform: translateX(-50%);
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 1px 10px;
+  width: max-content; max-width: calc(100% - 24px); padding: 6px 11px;
+  background: #fff1ca; color: #703119; border: 2px solid #ffbd67; border-radius: 11px;
+  box-shadow: 0 3px 0 #9c532766, 0 6px 13px #39221644;
+}
+#flash-sale-shop { font-size: clamp(14px, 1.2vw, 18px); font-weight: 900 }
+#flash-sale-seconds {
+  font-variant-numeric: tabular-nums; font-weight: 850; padding: 1px 6px;
+  background: #883b21; color: #fff7eb; border-radius: 6px;
+}
+#flash-sale small { grid-column: 1 / -1; font-size: 12px }
+@media (max-width: 640px) {
+  #flash-sale { top: auto; bottom: max(160px, calc(env(safe-area-inset-bottom) + 150px)) }
+}

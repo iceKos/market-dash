@@ -1,6 +1,9 @@
 export const TICK_RATE = 30;
 export const CHECKOUT_TICKS = TICK_RATE;
 export const MATCH_TICKS = 240 * TICK_RATE;
+export const FLASH_SALE_TICKS = 20 * TICK_RATE;
+export const FLASH_SALE_MULTIPLIER = 2;
+export type FlashSale = [shelf: number, endsAt: number];
 export const WIDTH = 28;
 export const DEPTH = 22;
 export const GOODS = [

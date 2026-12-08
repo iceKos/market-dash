@@ -6,6 +6,7 @@ export const DASHING = 1 << 1;
 export const HIT_TAKEN = 1 << 2;
 export const HIT_LANDED = 1 << 3;
 export const HIT_DIRECTION_SHIFT = 4;
+export const KNOCKBACK = 1 << 7;
 export type Driver = { x:number;z:number;vx:number;vz:number;heading:number;flags:number;dash:number;shield:number };
 export function encodeInput(sequence:number,tick:number,x:number,z:number,dash:boolean) {
   const data = new DataView(new ArrayBuffer(8));
