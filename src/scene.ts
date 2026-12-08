@@ -133,11 +133,38 @@ export function market(container: HTMLElement) {
   let focusZ = DEPTH / 2;
   const drivers = COLORS.map(() => ({
     heading: 0, cargo: 0, pickupAt: -Infinity, visible: false,
-    x: 0, z: 0, stride: 0, movedAt: -Infinity,
+    x: 0, z: 0, stride: 0, walkWeight: 0,
     flags: 0, dashAt: -Infinity, impactAt: -Infinity, landedAt: -Infinity, impulse: 0,
   }));
   const drawList: { depth: number; draw: () => void }[] = [];
-  const tags: { text: string; color: string; x: number; y: number }[] = [];
+  const tags: { seat: number; text: string; x: number; y: number }[] = [];
+  const fixtureOpacity = new Map<Arena['obstacles'][number], number>();
+  let fadeStep = 1;
+  let lastFrame = 0;
+  let localSilhouette: { x: number; z: number; width: number }[] = [];
+
+  function queueFixture(fixture: Arena['obstacles'][number], height: number, draw: () => void) {
+    const edge = fixture.z + fixture.d / 2;
+    const coversPlayer = localSilhouette.some(point =>
+      point.z < edge &&
+      Math.abs(point.x - fixture.x) < fixture.w / 2 + point.width / 2 &&
+      point.z * tilt > edge * tilt - height - .12);
+    const target = coversPlayer ? .34 : 1;
+    const previous = fixtureOpacity.get(fixture) ?? 1;
+    const next = previous + (target - previous) * fadeStep;
+    const opacity = Math.abs(target - next) < .01 ? target : next;
+    fixtureOpacity.set(fixture, opacity);
+    drawList.push({ depth: edge, draw: () => {
+      if (opacity === 1) {
+        draw();
+        return;
+      }
+      ctx.save();
+      ctx.globalAlpha = opacity;
+      draw();
+      ctx.restore();
+    } });
+  }
 
   function ground(color: string, x: number, z: number, w: number, d: number, radius = .12) {
     ctx.fillStyle = color;
@@ -364,11 +391,12 @@ export function market(container: HTMLElement) {
     if (!nightDecor) return;
     const atlas = nightDecor;
 
-    for (const [i, { x, z, w, d }] of NIGHT_PLANTERS.entries()) {
+    for (const [i, fixture] of NIGHT_PLANTERS.entries()) {
+      const { x, z, w, d } = fixture;
       const edge = z + d / 2;
       const height = i === 0 ? 2.32 : 1.39;
       shadow(x, z, w + .28, d + .30, .35);
-      drawList.push({ depth: edge, draw: () => sprite(atlas, i === 0 ? 0 : 3, x, edge * tilt, height, w) });
+      queueFixture(fixture, height, () => sprite(atlas, i === 0 ? 0 : 3, x, edge * tilt, height, w));
     }
 
     // The bases of these props sit at the perimeter, out of the driving lanes.
@@ -417,10 +445,11 @@ export function market(container: HTMLElement) {
   function japaneseScenery() {
     if (!japaneseStalls) return;
     const atlas = japaneseStalls;
-    for (const [i, { x, z, w, d }] of SAKURA_PLANTERS.entries()) {
+    for (const [i, fixture] of SAKURA_PLANTERS.entries()) {
+      const { x, z, w, d } = fixture;
       const edge = z + d / 2;
       shadow(x, z, w + .18, d + .24, .28);
-      drawList.push({ depth: edge, draw: () => sprite(atlas, 4, x, edge * tilt, 2.24, w, i === 1) });
+      queueFixture(fixture, 2.24, () => sprite(atlas, 4, x, edge * tilt, 2.24, w, i === 1));
     }
     for (const [i, x] of [1.15, 26.85].entries()) {
       const z = 22.6;
@@ -432,6 +461,7 @@ export function market(container: HTMLElement) {
     setArena(next: Arena) {
       if (next.id === arena.id) return;
       arena = next;
+      fixtureOpacity.clear();
       if (arena.id === 'night-market') {
         nightStalls ??= loadAtlas('art/night-stalls.png', 3, 2);
         nightItems ??= loadAtlas('art/night-items.png', 3, 2);
@@ -477,8 +507,15 @@ export function market(container: HTMLElement) {
       });
       sales = nextSales;
     },
-    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>) {
+    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>, playerNames?: ReadonlyMap<number, string>) {
       const own = states.get(seat);
+      const frameSeconds = Math.min(.05, Math.max(0, time - lastFrame));
+      fadeStep = reduceMotion.matches ? 1 : 1 - Math.exp(-17 * frameSeconds);
+      lastFrame = time;
+      localSilhouette = own && playersVisible.has(seat) ? [
+        { x: own.x - Math.sin(own.heading) * .40, z: own.z - Math.cos(own.heading) * .40, width: 1.02 },
+        { ...cartPosition(own, arena), width: 1.2 },
+      ] : [];
       const night = arena.id === 'night-market';
       const japanese = arena.id === 'japanese-market';
       const festival = night || japanese;
@@ -615,7 +652,7 @@ export function market(container: HTMLElement) {
           ctx.restore();
         }
         shadow(s.x, s.z, s.w + .12, s.d + .13, .16);
-        drawList.push({ depth: edge, draw: () => {
+        queueFixture(s, tall, () => {
           const base = edge * tilt;
           const atlas = isPancakeStall ? pancakes : isTaiyakiStall ? taiyaki : night ? nightStalls : japanese ? japaneseStalls : newShelves;
           const stallFrame = isPancakeStall || isTaiyakiStall ? 0 : i;
@@ -629,33 +666,36 @@ export function market(container: HTMLElement) {
           const labelColor = night ? ['#804537','#874063','#374c7f','#81552b', signColor][i]
             : japanese ? ['#30485d','#9b3c3d','#7e4669','#246858','#724b67'][i] : signColor;
           label(s.label, labelColor, s.x, base - tall + signInset, .28);
-        } });
+        });
       });
       if (night) nightScenery();
       else if (japanese) japaneseScenery();
-      for (const { x, z, w, d } of festival ? [] : GONDOLAS) {
+      for (const fixture of festival ? [] : GONDOLAS) {
+        const { x, z, w, d } = fixture;
         const edge = z + d / 2;
         const height = 1.68;
         shadow(x, z, w+.12, d+.12, .16);
-        drawList.push({ depth: edge, draw: () => {
+        queueFixture(fixture, height, () => {
           if (!sprite(newShelves, 4, x, edge * tilt, height, w)) {
             sprite(props, 3, x, edge * tilt, height, w);
           }
-        } });
+        });
       }
-      for (const { x, z, w, d } of festival ? [] : ENDCAPS) {
+      for (const fixture of festival ? [] : ENDCAPS) {
+        const { x, z, w, d } = fixture;
         const edge = z + d / 2;
         const height = 1.45;
         shadow(x, z, w+.10, d+.14, .16);
-        drawList.push({ depth: edge, draw: () => {
+        queueFixture(fixture, height, () => {
           sprite(supermarket, 3, x, edge * tilt, height, w);
           label('%', '#b84231', x, edge * tilt - height + .14, .27);
-        } });
+        });
       }
-      arena.checkouts.forEach(({ x, z, w, d }, i) => {
+      arena.checkouts.forEach((fixture, i) => {
+        const { x, z, w, d } = fixture;
         const edge = z + d / 2;
         shadow(x, z, w+.24, d+.18);
-        drawList.push({ depth: edge, draw: () => {
+        queueFixture(fixture, 1.85, () => {
           const busy = Boolean(checkoutMask & (1 << i));
           const cheering = time - cheeredAt[i] < 1.4;
           const cycle = (time + i * 1.27) % 6.4;
@@ -675,7 +715,7 @@ export function market(container: HTMLElement) {
           label(String(i + 1), '#216d40', x + .02, base - .31, .34);
           if (cheering) label('✓', '#247f4c', x + .76, base - 1.96 - bob, .29);
           else if (busy) label('Scanning', '#236840', x + .50, base - 1.86, .22);
-        } });
+        });
       });
       for (const [x, z] of festival ? [] : [[1.06, 1.82], [26.9, 1.82], [10.55, 2.05], [17.15, 2.05], [1, 19.8], [27, 19.8]]) {
         shadow(x, z, .82, .66);
@@ -776,7 +816,7 @@ export function market(container: HTMLElement) {
         if (!player.visible) {
           player.heading = state.heading;
           player.stride = 0;
-          player.movedAt = -Infinity;
+          player.walkWeight = 0;
           player.flags = 0;
           player.dashAt = player.impactAt = player.landedAt = -Infinity;
         }
@@ -784,14 +824,13 @@ export function market(container: HTMLElement) {
         player.z = z;
         player.visible = true;
         const turn = state.heading - player.heading;
-        player.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * .34;
+        player.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-24 * frameSeconds));
         const { view, mirror } = spriteDirection(player.heading);
         const moving = Math.hypot(state.vx, state.vz) > .12;
-        if (moving && distance > .002 && distance < .9) {
-          if (time - player.movedAt > .12) player.stride = 0;
-          player.movedAt = time;
-          // Complete a stride after travelling a fixed distance.
-          player.stride = (player.stride + distance / 1.55) % 1;
+        player.walkWeight += (Number(moving) - player.walkWeight) * (1 - Math.exp(-20 * frameSeconds));
+        if (moving && distance < .65) {
+          // Ignore small reconciliation wiggles and cap the contribution of a network correction.
+          player.stride = (player.stride + Math.min(distance, Math.hypot(state.vx, state.vz) * frameSeconds * 1.25) / 1.55) % 1;
         }
         const newFlags = state.flags & ~player.flags;
         if (newFlags & DASHING) player.dashAt = time;
@@ -808,12 +847,11 @@ export function market(container: HTMLElement) {
         const contact = Math.min(1, (time - player.landedAt) / .26);
         const recoil = Math.sin(impact * Math.PI * 2.6) * (1 - impact);
         const recoilAngle = player.impulse * Math.PI / 4;
-        const walking = moving && time - player.movedAt < .12;
-        // Insert a short feet-together pose between the two contact poses.
-        const phase = player.stride % .5;
-        const row = walking && phase < .34 ? (player.stride < .5 ? 1 : 2) : 0;
-        const actionRow = impact < .20 ? 0 : dashing ? 1 + Math.floor((time - player.dashAt) * 16) % 2 : row;
-        const frame = view + actionRow * 5;
+        // Reuse the planted pose between steps and blend into each contact pose.
+        const wave = Math.sin(player.stride * Math.PI * 2);
+        const stepWeight = Math.min(1, Math.abs(wave) * 1.65) * player.walkWeight;
+        const actionRow = dashing ? 1 + Math.floor((time - player.dashAt) * 16) % 2 : wave >= 0 ? 1 : 2;
+        const poseWeight = impact < .20 ? 0 : dashing ? 1 : stepWeight;
         const dx = Math.sin(player.heading), dz = Math.cos(player.heading);
         const turtleX = x - dx * .40, turtleZ = z - dz * .40;
         const { x: cartX, z: cartZ } = cartPosition({ x, z, heading: player.heading }, arena);
@@ -823,7 +861,8 @@ export function market(container: HTMLElement) {
         const compression = (dashing ? .04 : 0) + Math.max(0, recoil) * .12;
         const bodyHeight = 1.87 * (1 - compression);
         const bodyX = turtleX + impactX * .29;
-        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12;
+        const bob = dashing || reduceMotion.matches ? 0 : Math.abs(wave) * player.walkWeight * .03;
+        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob;
         const basketX = cartX + impactX * .19;
         const basketY = cartZ * tilt + impactZ * .10;
         const items = cart.get(i) ?? emptyCart;
@@ -835,16 +874,34 @@ export function market(container: HTMLElement) {
         shadow(cartX, cartZ, 1.22, 1.02);
         if (dashing) dashTrail(turtleX, turtleZ * tilt, dx, dz);
         if (i === seat) {
-          ctx.strokeStyle = teamColor(i);
-          ctx.lineWidth = .075;
           ctx.beginPath();
-          ctx.ellipse(x, z * tilt, .79, .42, 0, 0, Math.PI * 2);
+          ctx.ellipse(x, z * tilt, .81, .43, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#fff3af32';
+          ctx.fill();
+          ctx.strokeStyle = '#194b35';
+          ctx.lineWidth = .14;
+          ctx.stroke();
+          ctx.strokeStyle = '#ffed9b';
+          ctx.lineWidth = .085;
           ctx.stroke();
         }
         const atlas = characterAtlas(matchCharacters?.get(i) ?? (i === seat ? practiceCharacter ?? i : i));
         drawList.push({ depth: turtleZ, draw: () => {
-          if (!sprite(atlas, frame, bodyX, bodyY, bodyHeight, undefined, mirror, lean)) {
-            sprite(mochi, frame, bodyX, bodyY, bodyHeight, undefined, mirror, lean);
+          const sheet = atlas.frames[view]?.h > 0 ? atlas : mochi;
+          const planted = sheet.frames[view];
+          if (!planted || planted.h <= 0) return;
+          const bodyWidth = bodyHeight * planted.w / planted.h;
+          if (poseWeight < .99) {
+            sprite(sheet, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
+          }
+          if (poseWeight > .01) {
+            ctx.save();
+            ctx.globalAlpha = poseWeight;
+            const stepFrame = view + actionRow * 5;
+            if (!sprite(sheet, stepFrame, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean) && poseWeight >= .99) {
+              sprite(sheet, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
+            }
+            ctx.restore();
           }
         } });
         drawList.push({ depth: cartZ, draw: () => {
@@ -861,17 +918,33 @@ export function market(container: HTMLElement) {
             impactBurst(basketX + dx * .40, basketY + dz * .15 - .49, contact, '#fff0ae');
           } });
         }
-        if (!scans.has(i)) tags.push({ text: 'P' + (i + 1), color: ['#28745c', '#965324', '#674b91', '#345f8d', '#7d5d1f', '#904a6a'][i], x: turtleX, y: turtleZ * tilt - 2.12 });
+        const name = playerNames?.get(i)?.trim() || 'P' + (i + 1);
+        const letters = Array.from(name);
+        const shortName = letters.length > 20 ? letters.slice(0, 19).join('') + '…' : name;
+        tags.push({ seat: i, text: shortName, x: bodyX, y: bodyY - bodyHeight - .34 });
       });
       drawList.sort((a, b) => a.depth - b.depth);
       for (const entry of drawList) entry.draw();
-      for (const [i, player] of drivers.entries()) {
-        const start = scans.get(i);
-        if (!player.visible || start === undefined) continue;
-        const remaining = Math.min(CHECKOUT_TICKS, Math.max(0, start + CHECKOUT_TICKS - tick));
-        scanTimer(player.x, player.z * tilt - 2.40, remaining);
+      // Keep names legible in front of fixtures, and draw the local marker last.
+      tags.sort((a, b) => Number(a.seat === seat) - Number(b.seat === seat));
+      for (const tag of tags) {
+        const start = scans.get(tag.seat);
+        const local = tag.seat === seat;
+        const colors = ['#24614f', '#75421e', '#563b77', '#264d71', '#624810', '#763453'];
+        label(local ? 'YOU · ' + tag.text : tag.text, local ? '#123f30' : colors[tag.seat], tag.x, tag.y, local ? .31 : .29);
+        if (local) {
+          ctx.fillStyle = '#ffed9b';
+          ctx.beginPath();
+          ctx.moveTo(tag.x - .10, tag.y + .265);
+          ctx.lineTo(tag.x + .10, tag.y + .265);
+          ctx.lineTo(tag.x, tag.y + .40);
+          ctx.fill();
+        }
+        if (start !== undefined) {
+          const remaining = Math.min(CHECKOUT_TICKS, Math.max(0, start + CHECKOUT_TICKS - tick));
+          scanTimer(tag.x, tag.y - .61, remaining);
+        }
       }
-      for (const tag of tags) label(tag.text, tag.color, tag.x, tag.y, .27);
     },
   };
 }

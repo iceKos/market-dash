@@ -66,6 +66,11 @@ let seat=-1,room='',token='',retryUntil=0,shouldRetry=false;
 let practiceCharacter: number | undefined;
 let setupCancelled = false;
 const matchCharacters = new Map<number, number>();
+const playerNames = new Map<number, string>();
+const TICK_MS = 1000 / TICK_RATE;
+let predictionAt = 0;
+let correctionX = 0, correctionZ = 0;
+let lastDrawAt = 0;
 let arena=ARENAS.supermarket;
 function changeStage(value: unknown) {
   arena=ARENAS[stageId(value)];
@@ -74,7 +79,7 @@ function changeStage(value: unknown) {
 let phase:'lobby'|'playing'|'finished'='lobby';
 let serverTick=0,receivedAt=performance.now(),baseline=-1,sequence=0;
 const held=new Set<string>(),current=new Map<number,Driver>(),visible=new Set<number>(),cargo=new Map<number,number[]>();
-const samples:{ at:number; states:Map<number,Driver> }[]=[];
+const samples:{ at:number; tick:number; states:Map<number,Driver> }[]=[];
 let predicted:Driver|undefined,pending:{seq:number;x:number;z:number;heading:number}[]=[];
 let dash=false,lastSent=0,lastAxes='',nextInput=0,localDashUntil=0,delivery=0;
 let touchX=0,touchZ=0;
@@ -121,7 +126,7 @@ function mode(next:typeof phase){
 }
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
-  baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;sequence=0;
+  baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
   audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear();
 }
@@ -268,14 +273,24 @@ function updateUI(msg:UI){
   text('order-progress', delivered + '/' + total);
   visible.clear();
   cargo.clear();
+  playerNames.clear();
   el('scores').replaceChildren(...msg.players.map(([id,name,score,_count,left,packed])=>{
     const counts = id === seat ? msg.cart : unpackCart(packed ?? 0, arena.goods.length);
     cargo.set(id, arena.goods.flatMap((_, type) => Array<number>(counts[type] ?? 0).fill(type)));
     if(!left)visible.add(id);
+    playerNames.set(id,name);
     const li=document.createElement('li'),dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');
     dot.style.backgroundColor='#'+COLORS[id].toString(16);label.textContent=name;value.textContent=String(score);
-    if(id===seat)li.className='own';
-    li.append(dot,label,value);return li;
+    li.append(dot,label);
+    if(id===seat){
+      li.className='own';
+      const badge=document.createElement('strong');
+      badge.className='score-you';
+      badge.textContent='YOU';
+      li.append(badge);
+    }
+    li.append(value);
+    return li;
   }));
   delivery=msg.delivery;
   const nextPower=msg.power;
@@ -299,6 +314,12 @@ function updateUI(msg:UI){
   }
   if(phase==='playing')audioSnapshotReady=true;
   view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts);
+}
+function visualPrediction(player:Driver, now:number){
+  const visual={...player};
+  const elapsed=Math.min(1/TICK_RATE,Math.max(0,(now-predictionAt)/1000));
+  moveDriver(visual,visual.vx*elapsed,visual.vz*elapsed,arena);
+  return visual;
 }
 function state(bytes:ArrayBuffer){
   if(bytes.byteLength<HEADER)return;
@@ -325,14 +346,22 @@ function state(bytes:ArrayBuffer){
       correction.x=replay.x;
       correction.z=replay.z;
     }
-    if(predicted&&Math.hypot(self.vx,self.vz)>.05&&Math.hypot(predicted.x-correction.x,predicted.z-correction.z)<1.1){
-      const x=predicted.x+(correction.x-predicted.x)*.48;
-      const z=predicted.z+(correction.z-predicted.z)*.48;
-      if(legal(x,z,arena)){correction.x=x;correction.z=z;}
-    }
+    if(predicted){
+      const before=visualPrediction(predicted,receivedAt);
+      const after=visualPrediction(correction,receivedAt);
+      correctionX+=before.x-after.x;
+      correctionZ+=before.z-after.z;
+      // Keep real redisplacements immediate. Blend only ordinary prediction error.
+      if(Math.hypot(correctionX,correctionZ)>.65)correctionX=correctionZ=0;
+    }else predictionAt=receivedAt;
     predicted=correction;
   }
-  samples.push({at:receivedAt,states:new Map(current)});if(samples.length>12)samples.shift();
+  const previous=samples.at(-1);
+  const expected=previous ? previous.at+(serverTick-previous.tick)*TICK_MS : receivedAt;
+  // Space remote samples by simulation ticks, with a gradual adjustment for network jitter.
+  const arrivalError=Math.max(-60,Math.min(60,receivedAt-expected));
+  samples.push({at:expected+arrivalError*.15,tick:serverTick,states:new Map(current)});
+  if(samples.length>12)samples.shift();
 }
 function axes(){
   const x=touchX+Number(held.has('ArrowRight')||held.has('KeyD'))-Number(held.has('ArrowLeft')||held.has('KeyA'));
@@ -345,7 +374,8 @@ function control(now:number){
   if(!active||active.readyState!==WebSocket.OPEN||active.bufferedAmount>8192)return;
   const a=axes(),signature=a.x+','+a.z;
   if(now<nextInput)return;
-  nextInput=Math.max(now-8,nextInput)+1000/TICK_RATE;
+  const tickAt=nextInput ? Math.max(nextInput,now-TICK_MS) : now;
+  nextInput=tickAt+TICK_MS;
   const self=predicted;
   if(dash&&self&&serverTick>=self.dash&&now>=localDashUntil&&driverCheckoutLane(self,arena)<0){
     if(a.x||a.z)self.heading=Math.atan2(a.x,a.z);
@@ -364,6 +394,7 @@ function control(now:number){
   self.vx=x*WALK_SPEED;self.vz=z*WALK_SPEED;
   self.flags=boosting?self.flags|DASHING:self.flags&~DASHING;
   const movement=moveDriver(self,self.vx/TICK_RATE,self.vz/TICK_RATE,arena);
+  predictionAt=tickAt;
   self.vx=movement.dx*TICK_RATE;
   self.vz=movement.dz*TICK_RATE;
   if(boosting&&movement.blocked){
@@ -389,7 +420,16 @@ function frame(now:number){
   const estimated=serverTick+Math.min(6,(now-receivedAt)*TICK_RATE/1000);
   if(phase==='playing'){
     control(now);
-    if(predicted)render.set(seat,predicted);
+    if(predicted){
+      const visual=visualPrediction(predicted,now);
+      const decay=Math.exp(-Math.max(0,now-lastDrawAt)/75);
+      correctionX*=decay;
+      correctionZ*=decay;
+      const x=visual.x+correctionX, z=visual.z+correctionZ;
+      if(legal(x,z,arena)){visual.x=x;visual.z=z;}
+      else correctionX=correctionZ=0;
+      render.set(seat,visual);
+    }
     const seconds=Math.ceil(Math.max(0,MATCH_TICKS-estimated)/TICK_RATE);
     if(seconds>0&&seconds<=5&&seconds<lastCountdown)audio.play('warning');
     lastCountdown=seconds;
@@ -417,7 +457,8 @@ function frame(now:number){
     const checkoutText=delivery?'Checking out…':inCheckout&&hasGoods?'Stop in the lane to check out':'';
     if(el('delivery').textContent!==checkoutText)text('delivery',checkoutText);
   }
-  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters);
+  lastDrawAt=now;
+  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames);
   requestAnimationFrame(frame);
 }
 const movement=new Set(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','Space']);

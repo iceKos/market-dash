@@ -147,9 +147,36 @@ export const near = (x: number, z: number, a: {x:number;z:number}, radius: numbe
 export const checkoutLane = (x: number, z: number, arena = supermarket) => arena.pads.findIndex(pad =>
   Math.abs(x - pad.x) <= PAD_W / 2 && Math.abs(z - pad.z) <= PAD_D / 2);
 export const onPad = (x: number, z: number, arena = supermarket) => checkoutLane(x, z, arena) >= 0;
+type Contact = { x: number; z: number };
+
+function obstacleContact(x: number, z: number, radius: number, arena: Arena): Contact | undefined {
+  if (x < radius) return { x: 1, z: 0 };
+  if (x > WIDTH - radius) return { x: -1, z: 0 };
+  if (z < radius) return { x: 0, z: 1 };
+  if (z > DEPTH - radius) return { x: 0, z: -1 };
+
+  for (const fixture of arena.obstacles) {
+    const dx = x - fixture.x;
+    const dz = z - fixture.z;
+    const halfW = fixture.w / 2;
+    const halfD = fixture.d / 2;
+    // The circle touches a rounded corner instead of the corner of an expanded box.
+    const sideX = Math.max(0, Math.abs(dx) - halfW);
+    const sideZ = Math.max(0, Math.abs(dz) - halfD);
+    const distanceSquared = sideX * sideX + sideZ * sideZ;
+    if (distanceSquared >= radius * radius) continue;
+    if (distanceSquared > 0) {
+      const distance = Math.sqrt(distanceSquared);
+      return { x: Math.sign(dx) * sideX / distance, z: Math.sign(dz) * sideZ / distance };
+    }
+    return halfW - Math.abs(dx) < halfD - Math.abs(dz)
+      ? { x: dx >= 0 ? 1 : -1, z: 0 }
+      : { x: 0, z: dz >= 0 ? 1 : -1 };
+  }
+}
+
 function fits(x: number, z: number, radius: number, arena: Arena) {
-  return x >= radius && x <= WIDTH - radius && z >= radius && z <= DEPTH - radius &&
-    !arena.obstacles.some(s => Math.abs(x-s.x) < s.w/2 + radius && Math.abs(z-s.z) < s.d/2 + radius);
+  return !obstacleContact(x, z, radius, arena);
 }
 export function legal(x: number, z: number, arena = supermarket) {
   return fits(x, z, RADIUS, arena);
@@ -183,22 +210,46 @@ export function move(p: {x:number;z:number}, dx:number, dz:number, arena = super
   if (legal(p.x,p.z+dz,arena)) p.z += dz;
 }
 
-// Both the server and local movement keep the front of the cart clear.
+// Shared by the server and local prediction so they agree at shelves and corners.
 export function moveDriver(p: DirectionalPosition, dx: number, dz: number, arena = supermarket) {
   const startX = p.x, startZ = p.z;
+  if (!dx && !dz) return { dx: 0, dz: 0, blocked: false };
   const cart = cartPosition(p, arena);
   const offsetX = cart.x - p.x, offsetZ = cart.z - p.z;
-  const canMove = (x: number, z: number) =>
-    legal(x,z,arena) && fits(x + offsetX, z + offsetZ, CART_RADIUS, arena);
+  const contact = (x: number, z: number) =>
+    obstacleContact(x, z, RADIUS, arena) ?? obstacleContact(x + offsetX, z + offsetZ, CART_RADIUS, arena);
 
   let blocked = false;
-  if (dx !== 0) {
-    if (canMove(p.x + dx, p.z)) p.x += dx;
-    else blocked = true;
-  }
-  if (dz !== 0) {
-    if (canMove(p.x, p.z + dz)) p.z += dz;
-    else blocked = true;
+  // Two contacts can occur in a single step, for example between a shelf and a wall.
+  for (let i = 0; i < 3 && dx * dx + dz * dz > .00000001; i++) {
+    let normal = contact(p.x + dx, p.z + dz);
+    if (!normal) {
+      p.x += dx;
+      p.z += dz;
+      break;
+    }
+    blocked = true;
+
+    let low = 0, high = 1;
+    for (let refinement = 0; refinement < 8; refinement++) {
+      const mid = (low + high) / 2;
+      const hit = contact(p.x + dx * mid, p.z + dz * mid);
+      if (hit) {
+        high = mid;
+        normal = hit;
+      } else low = mid;
+    }
+
+    // Preserve a small gap to keep rounded network coordinates out of the fixture.
+    const step = Math.max(0, low - .004 / Math.hypot(dx, dz));
+    p.x += dx * step;
+    p.z += dz * step;
+    dx *= 1 - low;
+    dz *= 1 - low;
+    const inward = dx * normal.x + dz * normal.z;
+    if (inward >= 0) break;
+    dx -= inward * normal.x;
+    dz -= inward * normal.z;
   }
   return { dx: p.x - startX, dz: p.z - startZ, blocked };
 }
