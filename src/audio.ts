@@ -1,0 +1,204 @@
+export type GameSound =
+  'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
+  'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning';
+
+type MusicMode = 'lobby' | 'playing' | 'finished';
+type Levels = { music: number; effects: number; muted: boolean };
+const settingsKey = 'cart-chaos-audio';
+const defaults: Levels = { music: .42, effects: .72, muted: false };
+const pitch = (note: number) => 440 * 2 ** ((note - 69) / 12);
+
+function volume(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+}
+
+function savedLevels(): Levels {
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey) ?? '{}') ?? {};
+    return {
+      music: volume(saved.music, defaults.music),
+      effects: volume(saved.effects, defaults.effects),
+      muted: saved.muted === true,
+    };
+  } catch {
+    return { ...defaults };
+  }
+}
+
+// Original loop. Notes are MIDI pitches so the accompaniment can change
+// tempo with the match without downloading or decoding audio assets.
+const score = [
+  { bass: 48, chord: [60,64,67], melody: [72,0,76,79,0,76,74,0] },
+  { bass: 45, chord: [57,60,64], melody: [72,0,69,72,76,0,74,0] },
+  { bass: 41, chord: [57,60,65], melody: [69,0,72,77,76,0,72,0] },
+  { bass: 43, chord: [55,59,62], melody: [74,0,71,74,79,0,77,74] },
+  { bass: 48, chord: [60,64,67], melody: [76,0,79,84,0,79,76,0] },
+  { bass: 45, chord: [57,60,64], melody: [72,0,76,72,69,0,72,0] },
+  { bass: 41, chord: [57,60,65], melody: [77,0,76,72,74,0,72,0] },
+  { bass: 43, chord: [55,59,62], melody: [71,74,77,0,74,71,67,0] },
+];
+
+export function createGameAudio() {
+  let levels = savedLevels();
+  let context: AudioContext | undefined;
+  let music: GainNode | undefined;
+  let effects: GainNode | undefined;
+  let master: GainNode | undefined;
+  let noiseBuffer: AudioBuffer | undefined;
+  let mode: MusicMode = 'lobby';
+  let nextBeat = 0;
+  let step = 0;
+
+  function applyLevels() {
+    if (!context || !music || !effects || !master) return;
+    const t = context.currentTime;
+    master.gain.setTargetAtTime(levels.muted || document.hidden ? 0 : .82, t, .035);
+    music.gain.setTargetAtTime(levels.music * .44, t, .065);
+    effects.gain.setTargetAtTime(levels.effects, t, .025);
+  }
+
+  function tone(bus: GainNode, t: number, from: number, duration: number, gain: number,
+    wave: OscillatorType = 'sine', to = from) {
+    if (!context) return;
+    const voice = context.createOscillator();
+    const envelope = context.createGain();
+    voice.type = wave;
+    voice.frequency.setValueAtTime(from, t);
+    voice.frequency.exponentialRampToValueAtTime(to, t + duration);
+    envelope.gain.setValueAtTime(.0001, t);
+    envelope.gain.exponentialRampToValueAtTime(gain, t + Math.min(.014, duration / 4));
+    envelope.gain.exponentialRampToValueAtTime(.0001, t + duration);
+    voice.connect(envelope).connect(bus);
+    voice.start(t);
+    voice.stop(t + duration + .012);
+  }
+
+  function noise(bus: GainNode, t: number, duration: number, cutoff: number, gain: number, type: BiquadFilterType) {
+    if (!context) return;
+    if (!noiseBuffer) {
+      noiseBuffer = context.createBuffer(1, Math.ceil(context.sampleRate * .48), context.sampleRate);
+      const samples = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
+    const voice = context.createBufferSource();
+    voice.buffer = noiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = cutoff;
+    const envelope = context.createGain();
+    envelope.gain.setValueAtTime(gain, t);
+    envelope.gain.exponentialRampToValueAtTime(.0001, t + duration);
+    voice.connect(filter).connect(envelope).connect(bus);
+    voice.start(t);
+    voice.stop(t + duration + .012);
+  }
+
+  function scheduleMusic() {
+    if (!context || !music || context.state !== 'running' || document.hidden || levels.muted || !levels.music) return;
+    const now = context.currentTime;
+    if (nextBeat < now) nextBeat = now + .05;
+    const speed = mode === 'playing' ? 116 : mode === 'finished' ? 88 : 98;
+    const beat = 30 / speed;
+    while (nextBeat < now + .14) {
+      const eighth = step % 8;
+      const bar = score[Math.floor(step / 8)];
+      if (bar.melody[eighth]) {
+        const hz = pitch(bar.melody[eighth]);
+        tone(music, nextBeat, hz, beat * .85, .085, 'triangle');
+        tone(music, nextBeat, hz * 2, beat * .24, .022);
+      }
+      if (eighth === 0 || eighth === 4) {
+        const note = eighth === 0 ? bar.bass : bar.bass + 7;
+        tone(music, nextBeat, pitch(note), beat * 1.70, .125, 'triangle');
+      }
+      if (eighth === 2 || eighth === 6) {
+        bar.chord.forEach((note, i) => tone(music!, nextBeat + i * .013, pitch(note), beat * 1.2, .042, 'triangle'));
+      }
+      if (mode === 'playing' && eighth % 2 === 0) {
+        noise(music, nextBeat, .035, 4200, .030, 'highpass');
+        if (eighth === 0 || eighth === 4) tone(music, nextBeat, 110, .11, .095, 'sine', 53);
+        else noise(music, nextBeat, .073, 1450, .036, 'bandpass');
+      }
+      step = (step + 1) % (score.length * 8);
+      nextBeat += beat;
+    }
+  }
+
+  function unlock() {
+    if (!context) {
+      try {
+        context = new AudioContext();
+      } catch {
+        return;
+      }
+      master = context.createGain();
+      music = context.createGain();
+      effects = context.createGain();
+      master.gain.value = 0;
+      music.gain.value = 0;
+      effects.gain.value = 0;
+      const limiter = context.createDynamicsCompressor();
+      limiter.threshold.value = -12;
+      limiter.ratio.value = 5;
+      music.connect(master);
+      effects.connect(master);
+      master.connect(limiter).connect(context.destination);
+      applyLevels();
+      window.setInterval(scheduleMusic, 55);
+    }
+    if (context.state === 'suspended') void context.resume().then(scheduleMusic).catch(() => {});
+  }
+
+  function play(sound: GameSound, intensity = 1) {
+    if (!context || !effects || document.hidden || levels.muted || !levels.effects || intensity <= 0) return;
+    const t = context.currentTime + .012;
+    const bus = effects;
+    const strength = Math.min(1, intensity);
+    const blip = (from: number, duration: number, gain: number, wave: OscillatorType = 'sine', to = from, offset = 0) =>
+      tone(bus,t+offset,from,duration,gain*strength,wave,to);
+    const notes = (pitches: number[], gap: number, gain: number) =>
+      pitches.forEach((note,i) => blip(pitch(note),.19,gain,'triangle',pitch(note),i*gap));
+    switch (sound) {
+      case 'click': blip(650,.065,.12,'triangle',430); break;
+      case 'select': notes([72,79],.058,.13); break;
+      case 'error': blip(245,.16,.16,'triangle',150); break;
+      case 'start': notes([60,64,67,72],.070,.15); break;
+      case 'finish': notes([72,76,79,84],.12,.15); break;
+      case 'pickup': notes([81,86],.047,.13); break;
+      case 'dash':
+        noise(bus,t,.18,1800,.13*strength,'highpass');
+        blip(190,.19,.14,'triangle',620);
+        break;
+      case 'hit':
+        noise(bus,t,.12,780,.23*strength,'lowpass');
+        blip(138,.16,.23,'triangle',52);
+        break;
+      case 'spill':
+        noise(bus,t,.38,850,.31*strength,'lowpass');
+        blip(116,.38,.28,'sine',36);
+        blip(460,.14,.09,'triangle',165,.035);
+        break;
+      case 'boost': notes([74,78,81],.053,.13); break;
+      case 'shield': notes([76,83,88],.053,.12); break;
+      case 'scan': blip(1280,.085,.115,'sine',1060); break;
+      case 'checkout': notes([76,81,85],.072,.14); break;
+      case 'warning': blip(760,.10,.13,'triangle',670); break;
+    }
+  }
+
+  document.addEventListener('visibilitychange', applyLevels);
+  return {
+    unlock, play,
+    musicMode(next: MusicMode) {
+      if (mode === next) return;
+      mode = next;
+      step = 0;
+    },
+    get preferences() { return { ...levels }; },
+    setPreferences(next: Levels) {
+      levels = next;
+      applyLevels();
+      try { localStorage.setItem(settingsKey, JSON.stringify(levels)); } catch { /* Storage can be disabled. */ }
+    },
+  };
+}

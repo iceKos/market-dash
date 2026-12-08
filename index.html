@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#204d40"><title>Market Dash</title></head>
+<body>
+<div id="scene" aria-hidden="true"></div>
+<main id="game">
+  <header class="brand"><span class="brand-cart" aria-hidden="true">🛒</span><span class="brand-title">Market <em class="accent">Dash</em></span></header>
+  <section id="lobby" class="card">
+    <div class="lobby-cover">
+      <div class="lobby-title">
+        <h1>Market<br><span>Dash</span></h1>
+        <p>Fill your cart and race to checkout!</p>
+      </div>
+    </div>
+    <div class="lobby-panel">
+      <form id="join" autocomplete="off">
+        <h2>Play with friends</h2>
+        <label for="name">Player name</label><input id="name" maxlength="18" placeholder="e.g. Speedy Shopper">
+        <button type="button" id="create">Create room</button>
+        <div class="join-row">
+          <label><span class="sr">Room code</span><input id="code" maxlength="6" placeholder="Room code"></label>
+          <button type="submit" class="light">Join room</button>
+        </div>
+        <fieldset class="stage-panel">
+          <legend>Stage for new games</legend>
+          <div class="stage-options">
+            <label class="stage-card">
+              <input class="sr" type="radio" name="stage" value="supermarket" checked>
+              <span aria-hidden="true">☀</span><strong>Supermarket</strong>
+            </label>
+            <label class="stage-card">
+              <input class="sr" type="radio" name="stage" value="night-market">
+              <span aria-hidden="true">☾</span><strong>Night Market</strong>
+            </label>
+            <label class="stage-card">
+              <input class="sr" type="radio" name="stage" value="japanese-market">
+              <span aria-hidden="true">🌸</span><strong>Japanese Market</strong>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset class="practice-panel">
+          <legend>Practice character</legend>
+          <div id="practice-characters" class="character-grid"></div>
+          <button type="button" id="practice" class="light">Play solo</button>
+        </fieldset>
+      </form>
+      <section id="waiting" hidden>
+        <h2>Your room</h2><p id="room-stage" class="room-stage"></p>
+        <p class="room-line">Room code <strong id="room-code"></strong> <button type="button" id="copy" class="light">Copy</button></p>
+        <ul id="roster"></ul>
+        <button type="button" id="start" hidden>Start match</button>
+        <p id="waiting-status"></p>
+      </section>
+      <p id="notice" role="status"></p>
+    </div>
+  </section>
+  <section id="match-setup" class="card" aria-labelledby="setup-title" hidden>
+    <header class="setup-header">
+      <h1 id="setup-title">Waiting for your party</h1>
+      <p id="setup-stage-name" hidden></p>
+      <p id="setup-status"></p>
+    </header>
+    <ul id="setup-roster" class="setup-roster" hidden></ul>
+    <div id="stage-spin" class="stage-spin" aria-hidden="true" hidden>
+      <div class="wheel-pointer"></div>
+      <div id="stage-wheel" class="stage-wheel"><span class="wheel-hub">🛒</span></div>
+    </div>
+    <div id="character-select" hidden>
+      <div id="match-characters" class="character-grid" role="group" aria-label="Characters"></div>
+      <p id="pick-error" role="status"></p>
+    </div>
+    <button id="setup-leave" type="button" class="light">Back to party</button>
+  </section>
+  <section id="hud" hidden aria-label="Match status">
+    <div class="clock"><span aria-hidden="true">⏱</span><div id="timer" aria-label="Time remaining">04:00</div></div>
+    <aside class="order"><h2>Shopping list <span id="order-progress"></span></h2><ul id="order"></ul><p id="delivery"></p></aside>
+    <aside class="scores"><h2>Scores</h2><ul id="scores"></ul></aside>
+    <p id="power-status" hidden></p>
+    <p id="power-notice" role="status" hidden></p>
+    <div id="hint"><kbd>WASD</kbd> or <kbd>↑ ↓ ← →</kbd> to steer <b>·</b> <kbd>Space</kbd> to dash</div>
+    <div class="controls"><div id="stick" aria-label="Steering joystick"><span></span></div><button type="button" id="dash" aria-label="Dash"><span aria-hidden="true">»</span><small>Dash</small></button></div>
+    <p id="connection" role="status" hidden></p>
+  </section>
+  <details id="audio-settings" class="audio-settings">
+    <summary aria-label="Sound settings"><span id="audio-icon" aria-hidden="true">♫</span> Audio</summary>
+    <div class="audio-panel">
+      <label for="music-volume">Music <output id="music-level" for="music-volume"></output></label>
+      <input type="range" id="music-volume" min="0" max="100" step="1" value="42">
+      <label for="effects-volume">Sound effects <output id="effects-level" for="effects-volume"></output></label>
+      <input type="range" id="effects-volume" min="0" max="100" step="1" value="72">
+      <label class="audio-mute"><input type="checkbox" id="mute-audio"> Mute all</label>
+    </div>
+  </details>
+  <section id="results" class="card" hidden><div class="hero-icon" aria-hidden="true">🏆</div><h1>Store closed!</h1><ol id="ranks"></ol><button id="back">Back to lobby</button></section>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
