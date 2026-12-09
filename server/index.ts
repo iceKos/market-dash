@@ -100,7 +100,7 @@ function announceSetup(r: Room) {
     phase: setup.phase,
     stage: setup.phase === 'waiting' ? null : r.arena.id,
     remainingMs: Math.max(0, setup.deadline - Date.now()),
-    players: r.players.map(p => ({seat:p.seat,name:p.name,online:Boolean(p.socket),character:p.character ?? null})),
+    players: r.players.filter(p => !p.forfeited).map(p => ({seat:p.seat,name:p.name,online:p.socket?.readyState === WebSocket.OPEN,character:p.character ?? null})),
   };
   for (const p of r.players) if (p.socket) send(p.socket, snapshot);
 }
@@ -116,8 +116,11 @@ function start(r:Room){
 function advanceSetup(r: Room, now: number) {
   const setup = r.platform;
   if (!setup || r.phase !== 'lobby') return;
-  const everyoneOnline = r.players.every(p => p.socket?.readyState === WebSocket.OPEN);
-  if (setup.phase === 'waiting' && everyoneOnline) {
+  const eligible = r.players.filter(p => !p.forfeited);
+  const online = eligible.filter(p => p.socket?.readyState === WebSocket.OPEN);
+  const everyoneOnline = online.length === eligible.length;
+  const deadlineReached = now >= setup.deadline;
+  if (setup.phase === 'waiting' && eligible.length >= 2 && everyoneOnline) {
     r.arena = ARENAS[MATCH_STAGES[randomInt(MATCH_STAGES.length)]];
     r.supplies = r.arena.stock.map(() => 0);
     for (const p of r.players) {
@@ -137,21 +140,29 @@ function advanceSetup(r: Room, now: number) {
     announceSetup(r);
     return;
   }
-  if (setup.phase === 'selecting' && everyoneOnline) {
-    if (now >= setup.deadline) {
-      const picked = new Set(r.players.map(p => p.character));
-      const available = CHARACTERS.map((_, i) => i).filter(i => !picked.has(i));
-      for (const p of r.players) p.character ??= available.shift()!;
+  if (setup.phase === 'selecting' && online.length >= 2) {
+    if (deadlineReached) {
+      // Keep the original roster for platform results, but release the seats
+      // of players who missed the setup deadline.
+      const connected = new Set(online);
+      for (const p of eligible) if (!connected.has(p)) {
+        p.forfeited = true;
+        p.expires = 0;
+        p.cart.fill(0);
+      }
+      const picks = new Set(online.map(p => p.character));
+      const available = CHARACTERS.map((_, index) => index).filter(index => !picks.has(index));
+      for (const p of online) p.character ??= available.shift()!;
     }
-    if (r.players.every(p => p.character !== undefined)) {
+    if (deadlineReached || (everyoneOnline && online.every(p => p.character !== undefined))) {
       start(r);
       return;
     }
   }
-  if (now >= setup.deadline) {
-    for (const p of r.players) if (p.socket) {
-      send(p.socket,{type:'setup-cancelled',message:'A player did not connect in time. Return to your party to start again.'});
-      p.socket.close(4000,'Party incomplete');
+  if (deadlineReached || eligible.length < 2) {
+    for (const p of online) {
+      send(p.socket!, { type: 'setup-cancelled', message: 'At least two players must be connected. Use Leave match in the party panel to try again.' });
+      p.socket!.close(4000, 'Party incomplete');
     }
     rooms.delete(r.id);
   }
@@ -160,7 +171,7 @@ function advanceSetup(r: Room, now: number) {
 function chooseCharacter(r: Room, p: Player, ws: WebSocket, value: unknown) {
   if (r.phase !== 'lobby' || r.platform?.phase !== 'selecting' || Date.now() >= r.platform.deadline) return;
   if (typeof value !== 'number' || !Number.isInteger(value) || !CHARACTERS[value]) return;
-  if (r.players.some(other => other !== p && other.character === value)) {
+  if (r.players.some(other => other !== p && !other.forfeited && other.character === value)) {
     send(ws,{type:'pick-error',message:'That character is taken. Choose another.'});
     return;
   }
@@ -253,9 +264,11 @@ wss.on('connection',ws=>{
     const {player:p,room:r}=peer;
     if(!p||!r||p.socket!==ws)return;
     p.socket=undefined;p.expires=Date.now()+30_000;p.wantDash=false;p.flags=0;
-    if(code===1000&&why.toString()==='Left')p.expires=Date.now();
+    if(code===1000&&why.toString()==='Left'){
+      p.expires=0;p.forfeited=true;p.cart.fill(0);
+    }
     if(r.phase==='lobby'){
-      if(r.platform)announceSetup(r);
+      if(r.platform){ announceSetup(r); advanceSetup(r, Date.now()); }
       else announceLobby(r);
     }
   });
@@ -300,7 +313,7 @@ setInterval(()=>{
   const now=Date.now();
   for(const r of rooms.values()){
     const online=r.players.filter(p=>p.socket).length;
-    for(const p of r.players)if(!p.socket&&p.expires&&p.expires<=now){p.forfeited=true;p.cart.fill(0);}
+    for(const p of r.players)if(!p.socket&&p.expires&&p.expires<=now){p.expires=0;p.forfeited=true;p.cart.fill(0);if(r.phase==='lobby'&&r.platform)announceSetup(r);}
     if(r.phase==='lobby'&&!r.platform&&r.players.some(p=>p.forfeited)){
       r.players=r.players.filter(p=>!p.forfeited);announceLobby(r);
     }

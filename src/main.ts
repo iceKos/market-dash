@@ -105,11 +105,6 @@ type UI = {powers?:[number,number,number][];players:[number,string,number,number
 function text(id:string,value:string){el(id).textContent=value;}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
 const matchSetup = createMatchSetup(el('match-setup'), character => write({type:'pick-character',character}), () => audio.play('stage-reveal'));
-el('setup-leave').onclick=()=>{
-  shouldRetry=false;
-  write({type:'leave'});
-  toPlatform({type:'leave'});
-};
 function updateCharacters(picks: [number, number | null][] | undefined){
   if(!picks)return;
   matchCharacters.clear();
