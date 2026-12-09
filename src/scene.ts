@@ -1022,6 +1022,7 @@ export function market(container: HTMLElement) {
           }
         }
       }
+      if (own && neededGoods) drawDirections(own, neededGoods, Boolean(cart.get(seat)?.length), tick, zoom);
       // Keep names legible in front of fixtures, and draw the local marker last.
       tags.sort((a, b) => Number(a.seat === seat) - Number(b.seat === seat));
       for (const tag of tags) {
@@ -1030,19 +1031,31 @@ export function market(container: HTMLElement) {
         const colors = ['#24614f', '#75421e', '#563b77', '#264d71', '#624810', '#763453'];
         label(local ? 'YOU · ' + tag.text : tag.text, local ? '#123f30' : colors[tag.seat], tag.x, tag.y, local ? .31 : .29);
         if (local) {
-          ctx.fillStyle = '#ffed9b';
+          const markerWidth = Math.min(32, Math.max(20, zoom * .62)) / zoom;
+          const markerTop = tag.y + .28;
+          ctx.save();
+          ctx.fillStyle = '#ed3737';
+          ctx.strokeStyle = '#fff8ed';
+          ctx.lineWidth = 2.5 / zoom;
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = '#301718a0';
+          ctx.shadowBlur = 4 * pixelRatio;
+          ctx.shadowOffsetY = 2 * pixelRatio;
           ctx.beginPath();
-          ctx.moveTo(tag.x - .10, tag.y + .265);
-          ctx.lineTo(tag.x + .10, tag.y + .265);
-          ctx.lineTo(tag.x, tag.y + .40);
+          ctx.moveTo(tag.x - markerWidth / 2, markerTop);
+          ctx.lineTo(tag.x + markerWidth / 2, markerTop);
+          ctx.lineTo(tag.x, markerTop + markerWidth * .63);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.shadowColor = 'transparent';
           ctx.fill();
+          ctx.restore();
         }
         if (start !== undefined) {
           const remaining = Math.min(CHECKOUT_TICKS, Math.max(0, start + CHECKOUT_TICKS - tick));
           scanTimer(tag.x, tag.y - .61, remaining);
         }
       }
-      if (own && neededGoods) drawDirections(own, neededGoods, Boolean(cart.get(seat)?.length), tick, zoom);
     },
   };
 }

@@ -281,7 +281,8 @@ function updateUI(msg:UI){
   visible.clear();
   cargo.clear();
   playerNames.clear();
-  el('scores').replaceChildren(...msg.players.map(([id,name,score,_count,left,packed])=>{
+  const standings = [...msg.players].sort((a, b) => b[2] - a[2] || a[0] - b[0]);
+  el('scores').replaceChildren(...standings.map(([id,name,score,_count,left,packed])=>{
     const counts = id === seat ? msg.cart : unpackCart(packed ?? 0, arena.goods.length);
     cargo.set(id, arena.goods.flatMap((_, type) => Array<number>(counts[type] ?? 0).fill(type)));
     if(!left)visible.add(id);
