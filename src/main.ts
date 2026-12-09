@@ -5,7 +5,7 @@ import { createGameAudio } from './audio.ts';
 import { market } from './scene.ts';
 import { createMatchSetup } from './match-setup.ts';
 import { CHARACTERS } from '../shared/characters.ts';
-import { ARENAS, CHECKOUT_TICKS, COLORS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
+import { ARENAS, COLORS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
 import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE } from '../shared/powerups.ts';
@@ -81,6 +81,7 @@ function changeStage(value: unknown) {
 let phase:'lobby'|'playing'|'finished'='lobby';
 let serverTick=0,receivedAt=performance.now(),baseline=-1,sequence=0;
 const held=new Set<string>(),current=new Map<number,Driver>(),visible=new Set<number>(),cargo=new Map<number,number[]>();
+let neededGoods: number[] = [];
 const samples:{ at:number; tick:number; states:Map<number,Driver> }[]=[];
 let predicted:Driver|undefined,pending:{seq:number;x:number;z:number;heading:number}[]=[];
 let dash=false,lastSent=0,lastAxes='',nextInput=0,localDashUntil=0,delivery=0;
@@ -130,6 +131,7 @@ function mode(next:typeof phase){
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
   playerPowers.clear();
+  neededGoods = [];
   baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
   audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear(); knownThunder.clear(); knownChickenPhases.clear(); currentChickens = []; nextChickenCluck = 0;
@@ -245,6 +247,8 @@ function updateUI(msg:UI){
     knownBlasts=new Set((msg.blasts??[]).map(([id])=>id));
     lastScore=ownScore?.[2]??0;
   }
+  neededGoods = msg.order.flatMap((required, type) =>
+    required > (msg.delivered[type] ?? 0) + (msg.cart[type] ?? 0) ? [type] : []);
   const rows=msg.order.flatMap((number,i)=>{
     if(!number)return [];
     const li=document.createElement('li'),label=document.createElement('span'),counts=document.createElement('b');
@@ -501,11 +505,9 @@ function frame(now:number){
     const notice=el('power-notice');
     notice.hidden=now>=powerNoticeUntil;
     if(!notice.hidden && notice.textContent!==powerNotice)notice.textContent=powerNotice;
-    const progress=delivery?Math.min(1,Math.max(0,(estimated-delivery)/CHECKOUT_TICKS)):0;
-    el('delivery').style.setProperty('--progress',String(progress));
     const inCheckout=predicted && driverCheckoutLane(predicted,arena)>=0;
     const hasGoods=Boolean(cargo.get(seat)?.length);
-    const checkoutText=delivery?'Checking out…':inCheckout&&hasGoods?'Stop in the lane to check out':'';
+    const checkoutText=!delivery&&inCheckout&&hasGoods?'Stop in the lane to check out':'';
     if(el('delivery').textContent!==checkoutText)text('delivery',checkoutText);
   }
   const ownDriver = render.get(seat);
@@ -516,7 +518,8 @@ function frame(now:number){
   audio.speedRunning(phase === 'playing' && socket?.readyState === WebSocket.OPEN && powerStatus[0] > estimated && Boolean(ownDriver &&
     !(ownDriver.flags & KNOCKBACK) && Math.hypot(ownDriver.vx, ownDriver.vz) > .3));
   lastDrawAt=now;
-  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames,playerPowers);
+  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames,playerPowers,
+    phase === 'playing' ? neededGoods : undefined);
   requestAnimationFrame(frame);
 }
 const movement=new Set(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','Space']);

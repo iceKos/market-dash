@@ -22,6 +22,7 @@ export function market(container: HTMLElement) {
   if (!context) throw new Error('Canvas 2D is unavailable');
   const ctx = context;
   container.append(canvas);
+  const hudOverlays = document.querySelectorAll('.brand, .clock, .order, .scores, #flash-sale, #power-status, #power-notice, #hint, #stick, #dash, #audio-settings');
 
   const mochi = loadAtlas(CHARACTER_ART[0].atlas);
   const characterAtlases = new Map<number, Atlas>([[0, mochi]]);
@@ -94,6 +95,72 @@ export function market(container: HTMLElement) {
   let fadeStep = 1;
   let lastFrame = 0;
   let localSilhouette: { x: number; z: number; width: number }[] = [];
+
+  function drawDirections(own: Driver, neededGoods: readonly number[], hasCargo: boolean, tick: number, zoom: number) {
+    const targets: { x: number; z: number; name: string; color: string; elevation: number }[] = [];
+    if (hasCargo && driverCheckoutLane(own, arena) < 0) {
+      const distance = (pad: Arena['pads'][number]) => (pad.x - own.x) ** 2 + (pad.z - own.z) ** 2;
+      const nearest = arena.pads.reduce((first, second) => distance(second) < distance(first) ? second : first);
+      targets.push({ ...nearest, name: 'Checkout ' + (arena.pads.indexOf(nearest) + 1), color: '#176847', elevation: 0 });
+    }
+    const saleIndex = flashSale && tick < flashSale[1] ? flashSale[0] : -1;
+    for (const [index, shelf] of arena.shelves.entries()) {
+      const sale = index === saleIndex;
+      if (sale || shelf.types.some(type => neededGoods.includes(type))) {
+        targets.push({ ...shelf, name: shelf.label + (sale ? ' ×2' : ''), color: sale ? '#8b4029' : '#264744', elevation: .9 });
+      }
+    }
+    if (!targets.length) return;
+
+    const taken = Array.from(hudOverlays, element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+    const overlaps = (left: number, top: number, right: number, bottom: number) =>
+      taken.some(rect => left < rect.right + 4 && right > rect.left - 4 && top < rect.bottom + 4 && bottom > rect.top - 4);
+    ctx.save();
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    ctx.font = '800 12px "Outfit Variable", system-ui';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const target of targets) {
+      const dx = (target.x - focusX) * zoom;
+      const dy = ((target.z - focusZ) * tilt - target.elevation) * zoom;
+      const x = width / 2 + dx, y = height / 2 + dy;
+      if (x >= 10 && x <= width - 10 && y >= 12 && y <= height - 12 && !overlaps(x, y, x, y)) continue;
+      const pillWidth = Math.ceil(ctx.measureText(target.name).width) + 31;
+      const half = pillWidth / 2;
+      if (pillWidth + 10 > width || height < 30 || (!dx && !dy)) continue;
+      const factor = Math.min((width / 2 - half - 5) / Math.abs(dx), (height / 2 - 15) / Math.abs(dy));
+      const edgeX = width / 2 + dx * factor, edgeY = height / 2 + dy * factor;
+      const alternatives = taken.filter(rect => edgeX - half < rect.right + 4 && edgeX + half > rect.left - 4)
+        .flatMap(rect => [rect.top - 16, rect.bottom + 16]);
+      const py = [edgeY, ...alternatives].sort((a, b) => Math.abs(a - edgeY) - Math.abs(b - edgeY))
+        .find(candidate => candidate >= 15 && candidate <= height - 15 &&
+          !overlaps(edgeX - half, candidate - 11, edgeX + half, candidate + 11));
+      if (py === undefined) continue;
+
+      const px = edgeX;
+      taken.push(new DOMRect(px - half, py - 11, pillWidth, 22));
+      ctx.beginPath();
+      ctx.roundRect(px - half, py - 11, pillWidth, 22, 8);
+      ctx.fillStyle = target.color;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#fff1cb';
+      ctx.stroke();
+      ctx.fillStyle = '#fff1cb';
+      ctx.fillText(target.name, px - half + 23, py);
+      ctx.save();
+      ctx.translate(px - half + 12, py);
+      ctx.rotate(Math.atan2(y - py, x - px));
+      ctx.beginPath();
+      ctx.moveTo(-4, -3.5);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(-4, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 
   function queueFixture(fixture: Arena['obstacles'][number], height: number, draw: () => void) {
     const edge = fixture.z + fixture.d / 2;
@@ -448,7 +515,7 @@ export function market(container: HTMLElement) {
       });
       sales = nextSales;
     },
-    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>, playerNames?: ReadonlyMap<number, string>, playerPowers?: ReadonlyMap<number, readonly [number, number]>) {
+    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>, playerNames?: ReadonlyMap<number, string>, playerPowers?: ReadonlyMap<number, readonly [number, number]>, neededGoods?: readonly number[]) {
       const own = states.get(seat);
       const chasedSeats = new Set(chickens.filter(chicken => chicken[6] === CHICKEN_PHASE.Chase).map(chicken => chicken[2]));
       const shocks = new Map<number, { strike: ThunderStrike; target: ThunderStrike['targets'][number]; age: number }>();
@@ -556,7 +623,7 @@ export function market(container: HTMLElement) {
         const { x, z } = pad;
         const occupied = own && driverCheckoutLane(own,arena) === index;
         for (let stripe = -2; stripe <= 2; stripe++) {
-          ground('#fffbee', x + stripe * .28, z + 1.42, .16, .54, .02);
+          ground('#fffbee', x + stripe * .28, z - 1.42, .16, .54, .02);
         }
         const scanning = Boolean(checkoutMask & (1 << index));
         ground(festival ? '#6e405c' : '#43836a', x, z + .12, 3.23, 2.21, .24);
@@ -662,7 +729,6 @@ export function market(container: HTMLElement) {
           sprite(decorations, 7, x + w * .38, base - .59, .22);
           label(String(i + 1), '#216d40', x + .02, base - .31, .34);
           if (cheering) label('✓', '#247f4c', x + .76, base - 1.96 - bob, .29);
-          else if (busy) label('Scanning', '#236840', x + .50, base - 1.86, .22);
         });
       });
       for (const [x, z] of festival ? [] : [[1.06, 1.82], [26.9, 1.82], [10.55, 2.05], [17.15, 2.05], [1, 19.8], [27, 19.8]]) {
@@ -976,6 +1042,7 @@ export function market(container: HTMLElement) {
           scanTimer(tag.x, tag.y - .61, remaining);
         }
       }
+      if (own && neededGoods) drawDirections(own, neededGoods, Boolean(cart.get(seat)?.length), tick, zoom);
     },
   };
 }

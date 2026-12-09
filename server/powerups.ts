@@ -19,6 +19,8 @@ export function updatePowerSpawns(room: Room) {
 
   const players = room.players.filter(player => !player.forfeited);
   const open = room.arena.powerLocations.filter(point => legal(point.x, point.z, room.arena) && !onPad(point.x, point.z, room.arena)
+    && !room.arena.stock.some(stock => near(point.x, point.z, stock, 1.5))
+    && !room.drops.some(drop => near(point.x, point.z, drop, 1.5))
     && !room.powerups.some(power => near(point.x, point.z, power, 2.2))
     && !players.some(player => near(point.x, point.z, player, 1.45)));
   if (!open.length) {
@@ -26,9 +28,12 @@ export function updatePowerSpawns(room: Room) {
     return;
   }
   // Put the first practice pickup near the starting aisle when space allows it.
-  const first = room.practice && room.nextPowerId === 0 && open.find(point => point.z > 18);
-  const point = first || open[Math.floor(Math.random() * open.length)];
-  const kind = choosePowerKind(Math.random(), Boolean(first));
+  const first = room.practice && room.nextPowerId === 0;
+  const spawn = room.arena.spawns[0];
+  const fromSpawn = (point: typeof spawn) => Math.hypot(point.x - spawn.x, point.z - spawn.z);
+  const point = first ? open.reduce((closest, candidate) => fromSpawn(candidate) < fromSpawn(closest) ? candidate : closest)
+    : open[Math.floor(Math.random() * open.length)];
+  const kind = choosePowerKind(Math.random(), first);
   const lifetime = kind === PowerKind.Spill ? BOMB_FUSE_SECONDS : 21;
   room.powerups.push({ ...point, id: ++room.nextPowerId, kind, expires: room.tick + lifetime * TICK_RATE });
   room.nextPowerAt = room.tick + (room.practice ? 3 : 4) * TICK_RATE;

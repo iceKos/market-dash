@@ -20,8 +20,8 @@ export const SHELVES = [
 export const GONDOLAS = [5.2, 22.8].flatMap(x =>
   [8.05, 12.95].map(z => ({ x, z, w: 4.55, d: 1.30 })));
 export const ENDCAPS = [1.08, 26.92].map(x => ({ x, z: 11, w: 1.48, d: 1.52 }));
-export const PADS = [9.65, 14, 18.35].map(x => ({ x, z: 19.15 }));
-export const CHECKOUTS = PADS.map(({x}) => ({ x, z: 17.05, w: 2.9, d: .96 }));
+export const PADS = [9.65, 14, 18.35].map(x => ({ x, z: 17.85 }));
+export const CHECKOUTS = PADS.map(({x}) => ({ x, z: 21, w: 2.9, d: .96 }));
 const obstacles = [...SHELVES, ...GONDOLAS, ...ENDCAPS, ...CHECKOUTS];
 export const STOCK = SHELVES.flatMap(shelf => Array.from({ length: 6 }, (_, i) => ({
   x: shelf.x + (i % 3 - 1) * Math.min(1.55, shelf.w * .31),
@@ -51,8 +51,8 @@ const nightPlanters = [
   { x: 2.05, z: 17.2, w: 1.45, d: 1.15 },
   { x: 26.30, z: 8.9, w: 1.45, d: 1.15 },
 ];
-const nightPads = [8.5, 14, 19.5].map(x => ({ x, z: 19.55 }));
-const nightCheckout = nightPads.map(({ x }) => ({ x, z: 17.60, w: 2.9, d: .96 }));
+const nightPads = [8.5, 14, 19.5].map(x => ({ x, z: 18.05 }));
+const nightCheckout = nightPads.map(({ x }) => ({ x, z: 21.1, w: 2.9, d: .96 }));
 function stallStock(stalls: typeof SHELVES) {
   return stalls.flatMap(stall => Array.from({ length: 6 }, (_, i) => ({
     x: stall.x + (i % 3 - 1) * stall.w * .27,
@@ -79,20 +79,20 @@ export type Arena = {
 const supermarket: Arena = {
   id: 'supermarket', name: 'Supermarket',
   goods: GOODS, shelves: SHELVES, stock: STOCK, obstacles, pads: PADS, checkouts: CHECKOUTS,
-  spawns: Array.from({ length: 6 }, (_, i) => ({ x: 9 + i * 2, z: 20 })),
+  spawns: Array.from({ length: 6 }, (_, i) => ({ x: 9 + i * 2, z: 15.55 })),
   orders: [INITIAL_ORDER, [0,2,1,0,0,1], [1,0,2,0,1,0], [0,0,1,2,0,1], [2,0,0,0,1,1]],
   powerLocations: [
     { x: 7.15, z: 18.8 }, { x: 21.6, z: 18.8 }, { x: 14, z: 11 },
     { x: 10.6, z: 6.9 }, { x: 17.9, z: 7.4 }, { x: 14, z: 3.2 },
     { x: 4.5, z: 8 }, { x: 23, z: 8 }, { x: 6, z: 17 },
-    { x: 22, z: 17 }, { x: 10, z: 12 }, { x: 18, z: 12 },
+    { x: 22, z: 17 }, { x: 10, z: 13.9 }, { x: 18, z: 13.9 },
   ],
 };
 const nightMarket: Arena = {
   id: 'night-market', name: 'Night Market', goods: nightGoods, shelves: nightStalls, stock: stallStock(nightStalls),
   obstacles: [...nightStalls, ...nightPlanters, ...nightCheckout],
   pads: nightPads, checkouts: nightCheckout,
-  spawns: Array.from({ length: 6 }, (_, i) => ({ x: 8.0 + i * 2.4, z: 21.0 })),
+  spawns: supermarket.spawns,
   orders: [[1,1,0,0,0,0,1], [0,0,1,0,1,1,0], [1,0,0,1,0,0,1], [0,1,0,0,1,2,0], [1,0,0,0,1,1,1]],
   powerLocations: [
     { x: 5.4, z: 18.7 }, { x: 24.3, z: 18.7 }, { x: 10.1, z: 3.45 },

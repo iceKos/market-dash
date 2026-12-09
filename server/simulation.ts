@@ -31,7 +31,7 @@ export type Room = {
   platform?:{sessionId:string;phase:SetupPhase;deadline:number};
 };
 export function newPlayer(seat:number,name:string,arena=ARENAS.supermarket):Player {
-  return {seat,name,token:randomBytes(18).toString('base64url'),...arena.spawns[seat],vx:0,vz:0,heading:0,
+  return {seat,name,token:randomBytes(18).toString('base64url'),...arena.spawns[seat],vx:0,vz:0,heading:Math.PI,
     flags:0,dash:0,shield:0,expires:0,inputX:0,inputZ:0,lastInput:0,seq:0,wantDash:false,dashEnd:0,hit:false,
     impactEnd:0,impactDirection:0,landedEnd:0,knockbackEnd:0,
     speedUntil:0,powerShieldUntil:0,lastPowerId:0,lastPowerKind:PowerKind.Speed,powerBlocked:false,
