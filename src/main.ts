@@ -5,7 +5,7 @@ import { createGameAudio } from './audio.ts';
 import { market } from './scene.ts';
 import { createMatchSetup } from './match-setup.ts';
 import { CHARACTERS } from '../shared/characters.ts';
-import { ARENAS, COLORS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
+import { ARENAS, COLORS, FLASH_SALE_TICKS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
 import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE } from '../shared/powerups.ts';
@@ -76,6 +76,7 @@ let lastDrawAt = 0;
 let arena=ARENAS.supermarket;
 function changeStage(value: unknown) {
   arena=ARENAS[stageId(value)];
+  el('game').dataset.stage=arena.id;
   view?.setArena(arena);
 }
 let phase:'lobby'|'playing'|'finished'='lobby';
@@ -105,7 +106,11 @@ catch{el('notice').textContent='Your browser could not display the game.';}
 type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale};
 function text(id:string,value:string){el(id).textContent=value;}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
-const matchSetup = createMatchSetup(el('match-setup'), character => write({type:'pick-character',character}), () => audio.play('stage-reveal'));
+const matchSetup = createMatchSetup(el('match-setup'), {
+  pick: character => write({type:'pick-character',character}),
+  vote: stage => write({type:'vote-stage',stage}),
+  playReveal: () => audio.play('stage-reveal'),
+});
 function updateCharacters(picks: [number, number | null][] | undefined){
   if(!picks)return;
   matchCharacters.clear();
@@ -351,7 +356,12 @@ function updateUI(msg:UI){
   if(phase==='playing')audioSnapshotReady=true;
   if(msg.flashSale && msg.flashSale[1]!==flashSale?.[1]){
     text('flash-sale-shop','Flash Sale · '+arena.shelves[msg.flashSale[0]].label);
-    if(audioSnapshotReady)audio.play('boost');
+    if(audioSnapshotReady){
+      if(arena.id==='seoul-pop-market'){
+        const elapsed=Math.max(0, (serverTick - msg.flashSale[1] + FLASH_SALE_TICKS) / TICK_RATE);
+        audio.play('seoul-sale', 1, elapsed);
+      }else audio.play('boost');
+    }
   }
   flashSale=msg.flashSale;
   view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale,msg.thunder,msg.chickens);

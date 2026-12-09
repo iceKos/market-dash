@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createNakaPlatform, fileResultStore } from './naka-platform.ts';
 import { ARENAS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, stageId } from '../shared/game.ts';
 import { CHARACTERS } from '../shared/characters.ts';
-import { CHARACTER_PICK_MS, MATCH_STAGES, PARTY_JOIN_MS, STAGE_REVEAL_MS } from '../shared/match-setup.ts';
+import { CHARACTER_PICK_MS, PARTY_JOIN_MS, STAGE_REVEAL_MS, STAGE_VOTE_MS, isMatchStage, leadingStages } from '../shared/match-setup.ts';
 import type { SetupSnapshot } from '../shared/match-setup.ts';
 import { HEADER, STATE, writeDriver, readInput, packCart } from '../shared/protocol.ts';
 import { powerPickup, powerStatus } from './powerups.ts';
@@ -98,9 +98,12 @@ function announceSetup(r: Room) {
   const snapshot: SetupSnapshot = {
     type: 'setup',
     phase: setup.phase,
-    stage: setup.phase === 'waiting' ? null : r.arena.id,
+    stage: setup.phase === 'revealing' || setup.phase === 'selecting' ? r.arena.id : null,
     remainingMs: Math.max(0, setup.deadline - Date.now()),
-    players: r.players.filter(p => !p.forfeited).map(p => ({seat:p.seat,name:p.name,online:p.socket?.readyState === WebSocket.OPEN,character:p.character ?? null})),
+    players: r.players.filter(p => !p.forfeited).map(p => ({
+      seat: p.seat, name: p.name, online: p.socket?.readyState === WebSocket.OPEN,
+      character: p.character ?? null, vote: p.stageVote ?? null,
+    })),
   };
   for (const p of r.players) if (p.socket) send(p.socket, snapshot);
 }
@@ -121,7 +124,15 @@ function advanceSetup(r: Room, now: number) {
   const everyoneOnline = online.length === eligible.length;
   const deadlineReached = now >= setup.deadline;
   if (setup.phase === 'waiting' && eligible.length >= 2 && everyoneOnline) {
-    r.arena = ARENAS[MATCH_STAGES[randomInt(MATCH_STAGES.length)]];
+    setup.phase = 'voting';
+    setup.deadline = now + STAGE_VOTE_MS;
+    announceSetup(r);
+    return;
+  }
+  const everyoneVoted = everyoneOnline && eligible.every(p => p.stageVote !== undefined);
+  if (setup.phase === 'voting' && online.length >= 2 && (everyoneVoted || deadlineReached)) {
+    const leaders = leadingStages(eligible.map(p => p.stageVote));
+    r.arena = ARENAS[leaders.length === 1 ? leaders[0] : leaders[randomInt(leaders.length)]];
     r.supplies = r.arena.stock.map(() => 0);
     for (const p of r.players) {
       Object.assign(p, r.arena.spawns[p.seat]);
@@ -129,12 +140,12 @@ function advanceSetup(r: Room, now: number) {
       p.cart = r.arena.goods.map(() => 0);
       p.delivered = r.arena.goods.map(() => 0);
     }
-    setup.phase = 'spinning';
+    setup.phase = 'revealing';
     setup.deadline = now + STAGE_REVEAL_MS;
     announceSetup(r);
     return;
   }
-  if (setup.phase === 'spinning' && now >= setup.deadline) {
+  if (setup.phase === 'revealing' && deadlineReached) {
     setup.phase = 'selecting';
     setup.deadline = now + CHARACTER_PICK_MS;
     announceSetup(r);
@@ -168,6 +179,15 @@ function advanceSetup(r: Room, now: number) {
   }
 }
 
+function voteForStage(r: Room, p: Player, stage: unknown) {
+  const now = Date.now();
+  if (r.phase !== 'lobby' || r.platform?.phase !== 'voting' || now >= r.platform.deadline || p.forfeited) return;
+  if (!isMatchStage(stage) || p.stageVote === stage) return;
+  p.stageVote = stage;
+  advanceSetup(r, now);
+  if (r.platform.phase === 'voting') announceSetup(r);
+}
+
 function chooseCharacter(r: Room, p: Player, ws: WebSocket, value: unknown) {
   if (r.phase !== 'lobby' || r.platform?.phase !== 'selecting' || Date.now() >= r.platform.deadline) return;
   if (typeof value !== 'number' || !Number.isInteger(value) || !CHARACTERS[value]) return;
@@ -195,6 +215,7 @@ async function handle(ws:WebSocket,peer:Peer,data:Buffer,isBinary:boolean) {
   if(msg.type==='leave'){ws.close(1000,'Left');return;}
   if(peer.room){
     if(peer.player?.socket!==ws)return;
+    if(msg.type==='vote-stage')voteForStage(peer.room,peer.player,msg.stage);
     if(msg.type==='pick-character')chooseCharacter(peer.room,peer.player,ws,msg.character);
     if(msg.type==='start'&&!peer.room.platform&&peer.room.players.find(p=>p.socket)?.seat===peer.player?.seat&&
       peer.room.players.filter(p=>p.socket).length>=2)start(peer.room);
@@ -254,10 +275,13 @@ wss.on('connection',ws=>{
     const now=Date.now();
     if(now-peer.window>=1000){peer.window=now;peer.budget=0;}
     if(++peer.budget>70){ws.close(1008,'Rate limited');return;}
-    if(peer.busy&&!binary)return;
-    if(!binary)peer.busy=true;
+    // Serialize asynchronous joins. An attached player's actions are handled
+    // synchronously and can arrive together, including changes to a vote.
+    const joining=!binary&&!peer.room;
+    if(joining&&peer.busy)return;
+    if(joining)peer.busy=true;
     void handle(ws,peer,data as Buffer,binary).catch(error=>fail(ws,error instanceof SyntaxError?'Invalid request.':String(error.message).slice(0,160)))
-      .finally(()=>{if(!binary)peer.busy=false;});
+      .finally(()=>{if(joining)peer.busy=false;});
   });
   ws.on('close',(code,why)=>{
     clearTimeout(deadline);peers.delete(ws);

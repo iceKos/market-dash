@@ -341,7 +341,7 @@ ul, ol { margin: 0; padding: 0; list-style: none }
   border-top: 1px dashed #a9bdac;
 }
 .stage-panel legend { padding: 0 8px 0 0; font-size: 14px; font-weight: 800 }
-.stage-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px }
+.stage-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px }
 .stage-card {
   position: relative; display: flex; gap: 6px; align-items: center; justify-content: center;
   min-height: 35px; margin: 0; padding: 4px 6px; cursor: pointer;
@@ -349,8 +349,10 @@ ul, ol { margin: 0; padding: 0; list-style: none }
 }
 .stage-card:nth-child(2) { border-color: #d7cde7; color: #4b3668; background: #f3edfb }
 .stage-card:nth-child(3) { border-color: #eccad4; color: #7b3a51; background: #fff0f3 }
+.stage-card:nth-child(4) { border-color: #d5bfe9; color: #5e3684; background: #f7edff }
 .stage-card strong { text-align: center; line-height: 1.15 }
 @media (max-width: 600px) {
+  .stage-options { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .stage-card { flex-direction: column; gap: 3px; font-size: 12px }
 }
 .stage-card span { font-size: 17px; line-height: 1 }
@@ -371,6 +373,18 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
 #setup-status { color: var(--muted); font-variant-numeric: tabular-nums; margin: 5px 0 15px }
 .setup-roster { list-style: none; padding: 0; margin: 0 0 15px; text-align: left }
 .setup-roster li { background: var(--mint); margin-bottom: 5px; padding: 7px 10px; border-radius: 7px }
+.stage-vote-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.stage-vote-card {
+  display: grid; align-content: start; gap: 3px; min-width: 0; padding: 5px 5px 8px;
+  border: 2px solid var(--line); color: var(--forest); background: #fffef7; box-shadow: 0 2px 0 #d3dfd1;
+}
+.stage-vote-card[aria-pressed="true"] { border-color: var(--green); background: var(--mint); box-shadow: 0 2px 0 #8fb19b }
+.stage-vote-card img {
+  display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; background: var(--mint);
+}
+.stage-vote-card strong { font-size: clamp(13px, 2.6vw, 16px); line-height: 1.15; margin-top: 4px }
+.stage-vote-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+#stage-vote-note { margin-top: 13px; color: var(--muted); font-size: 13px }
 #match-setup.revealing-stage {
   width: 100%; height: 100%; max-height: none; inset: 0; transform: none;
   padding: 0; border: 0; border-radius: 0; overflow: hidden; background: #173d33;
@@ -396,6 +410,9 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
 .stage-reveal-light { position: absolute; inset: 0; pointer-events: none; opacity: 0; transform-origin: 74% 0 }
 .stage-reveal[data-stage="night-market"] .stage-reveal-light {
   background: radial-gradient(ellipse at 76% 16%, #ffc07080, transparent 38%);
+}
+.stage-reveal[data-stage="seoul-pop-market"] .stage-reveal-light {
+  background: radial-gradient(ellipse at 74% 16%, #db9dffb0, transparent 40%);
 }
 .stage-reveal-caption {
   position: absolute; z-index: 1; text-align: left;
@@ -442,6 +459,9 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
   background: #883b21; color: #fff7eb; border-radius: 6px;
 }
 #flash-sale small { grid-column: 1 / -1; font-size: 12px }
+@media (min-width: 641px) and (min-aspect-ratio: 28/25) {
+  #game[data-stage="seoul-pop-market"] #flash-sale { top: max(calc(var(--edge) + 84px), 23vh) }
+}
 @media (max-width: 640px) {
   #flash-sale { top: auto; bottom: max(160px, calc(env(safe-area-inset-bottom) + 150px)) }
 }

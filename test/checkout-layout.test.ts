@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENAS, CHECKOUT_TICKS, driverCheckoutLane, legal, moveDriver, near, onPad } from '../shared/game.ts';
+import { ARENAS, CHECKOUT_TICKS, SEOUL_PHOTO_BOOTH, driverCheckoutLane, legal, moveDriver, near, onPad } from '../shared/game.ts';
 import type { Arena } from '../shared/game.ts';
 import { newPlayer, step } from '../server/simulation.ts';
 import type { Room } from '../server/simulation.ts';
@@ -11,6 +11,24 @@ function roomFor(arena: Arena, players: Room['players']): Room {
     drops: [], nextDrop: 0, sales: [0, 0, 0], blasts: [], thunder: [], chickens: [], powerups: [],
     nextPowerAt: Infinity, nextPowerId: 0, tick: 100, phase: 'playing', startedAt: 0, activity: 0, practice: false };
 }
+
+test('Seoul Pop Market: carts can reach checkout on both sides of the photo booth', () => {
+  const arena = ARENAS['seoul-pop-market'];
+  const booth = SEOUL_PHOTO_BOOTH;
+  const approach = booth.z - booth.d / 2 - 1.8;
+  const center = { x: booth.x, z: approach, heading: 0 };
+  for (let i = 0; i < 16; i++) moveDriver(center, 0, .2, arena);
+  assert(center.z < booth.z - booth.d / 2);
+
+  for (const lane of [0, 2]) {
+    const pad = arena.pads[lane];
+    const driver = { x: pad.x, z: approach, heading: 0 };
+    const distance = pad.z - approach;
+    const steps = Math.ceil(distance / .2);
+    for (let i = 0; i < steps; i++) assert.equal(moveDriver(driver, 0, distance / steps, arena).blocked, false);
+    assert.equal(driverCheckoutLane(driver, arena), lane);
+  }
+});
 
 for (const arena of Object.values(ARENAS)) {
   test(`${arena.name}: all six players can dash forward from spawn`, () => {

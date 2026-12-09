@@ -62,6 +62,8 @@ for (const arena of Object.values(ARENAS)) {
   assert.equal(art.receipts.length, arena.goods.length, `${arena.id}: receipts`);
   assert.equal(art.stalls.length, arena.shelves.length, `${arena.id}: stalls`);
   Object.values(art.atlases).forEach(atlas);
+  const cashier = art.atlases.cashier ?? COMMON_ART.cashier;
+  assert.equal(cashier.columns * cashier.rows, 6, `${arena.id}: cashier poses`);
   asset(art.preview); art.receipts.forEach(asset);
   if (art.backdrop) {
     asset(art.backdrop.path); assert(art.backdrop.split > 0 && art.backdrop.split < 1);

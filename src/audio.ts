@@ -1,8 +1,13 @@
 export type GameSound =
   'stage-reveal' | 'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
-  'chicken' | 'chicken-hit' | 'thunder' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning';
+  'chicken' | 'chicken-hit' | 'thunder' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning' | 'seoul-sale';
+
+export const SEOUL_SALE_BEAT_SECONDS = .5;
+const seoulSaleNotes = [74, 78, 81, 86];
+export const SEOUL_SALE_BEATS = seoulSaleNotes.length;
 
 type MusicMode = 'lobby' | 'playing' | 'finished';
+export const MATCH_MUSIC_BPM = 116;
 type Levels = { music: number; effects: number; muted: boolean };
 const settingsKey = 'cart-chaos-audio';
 const defaults: Levels = { music: .42, effects: .72, muted: false };
@@ -101,7 +106,7 @@ export function createGameAudio() {
     if (!context || !music || context.state !== 'running' || document.hidden || levels.muted || !levels.music) return;
     const now = context.currentTime;
     if (nextBeat < now) nextBeat = now + .05;
-    const speed = mode === 'playing' ? 116 : mode === 'finished' ? 88 : 98;
+    const speed = mode === 'playing' ? MATCH_MUSIC_BPM : mode === 'finished' ? 88 : 98;
     const beat = 30 / speed;
     while (nextBeat < now + .14) {
       const eighth = step % 8;
@@ -168,7 +173,7 @@ export function createGameAudio() {
     if (context.state === 'suspended') void context.resume().then(scheduleMusic).catch(() => {});
   }
 
-  function play(sound: GameSound, intensity = 1) {
+  function play(sound: GameSound, intensity = 1, elapsed = 0) {
     if (!context || !effects || document.hidden || levels.muted || !levels.effects || intensity <= 0) return;
     const t = context.currentTime + .012;
     const bus = effects;
@@ -225,6 +230,19 @@ export function createGameAudio() {
         notes([74,78,81],.053,.13);
         noise(bus,t,.25,2500,.10*strength,'highpass');
         blip(240,.22,.07,'sawtooth',1350);
+        break;
+      case 'seoul-sale':
+        // A short original synth cue. Use the elapsed match time to align
+        // the remaining notes with the stall lights after network updates.
+        seoulSaleNotes.forEach((note, index) => {
+          const offset = index * SEOUL_SALE_BEAT_SECONDS - elapsed;
+          if (offset < -.1) return;
+          const start = Math.max(0, offset);
+          blip(103, .12, .18, 'sine', 44, start);
+          blip(pitch(note), .24, .14, 'triangle', pitch(note), start);
+          blip(pitch(note + 7), .16, .065, 'triangle', pitch(note + 7), start + .04);
+          noise(bus, t + start, .07, 3200, .07 * strength, 'highpass');
+        });
         break;
       case 'shield': notes([76,83,88],.053,.12); break;
       case 'scan': blip(1280,.085,.115,'sine',1060); break;

@@ -1,7 +1,8 @@
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
+import { MATCH_MUSIC_BPM, SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
 import { drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
-import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
+import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK, unpackCart } from '../shared/protocol.ts';
 import type { Arena, FlashSale } from '../shared/game.ts';
 import type { Driver } from '../shared/protocol.ts';
@@ -14,7 +15,24 @@ import { loadAtlas, drawSprite } from './sprites.ts';
 import type { Atlas } from './sprites.ts';
 
 const tilt = SCENE_TILT;
+const horizon = -4.68;
 const emptyCart: readonly number[] = [];
+const seoulDancePoses = [0, 1, 2, 3, 2, 4, 5, 2];
+const seoulEdgeProps = [
+  // Garden seating on the left.
+  { frame: 0, x: 1.02, z: 7.7, w: 1.48, d: .24, height: .66 },
+  { frame: 1, x: .94, z: 18.35, w: 1.48, d: .24, height: 2.42 },
+  { frame: 3, x: 2.25, z: 20.15, w: 2.57, d: .48, height: 1.30 },
+  { frame: 0, x: 1.1, z: 21.58, w: 1.48, d: .24, height: .66 },
+  // Photo display near the stage and equipment by the lower corner.
+  { frame: 2, x: 27.25, z: 3.82, w: .92, d: .24, height: 1.87 },
+  { frame: 4, x: 26.52, z: 5.72, w: 1.29, d: .24, height: 2.04 },
+  { frame: 0, x: 27.10, z: 7.28, w: 1.27, d: .24, height: .57 },
+  { frame: 1, x: 27.13, z: 12.12, w: 1.25, d: .24, height: 2.04 },
+  { frame: 5, x: 23.88, z: 19.55, w: 2.16, d: .43, height: 1.37 },
+  { frame: 2, x: 25.78, z: 21.22, w: .94, d: .24, height: 1.75 },
+  { frame: 0, x: 24.65, z: 21.93, w: 1.48, d: .24, height: .66 },
+];
 
 export function market(container: HTMLElement) {
   const canvas = document.createElement('canvas');
@@ -336,7 +354,6 @@ export function market(container: HTMLElement) {
   }
 
   function marketBackdrop(image: HTMLImageElement | undefined, split: number, underlay: string) {
-    const horizon = -4.68;
     const floorDepth = DEPTH * tilt;
     ctx.fillStyle = underlay;
     ctx.fillRect(-.45, horizon, WIDTH + .9, floorDepth - horizon + .35);
@@ -346,6 +363,49 @@ export function market(container: HTMLElement) {
     const floorStart = Math.round(artHeight * split);
     ctx.drawImage(image, 0, 0, artWidth, floorStart, 0, horizon, WIDTH, -horizon);
     ctx.drawImage(image, 0, floorStart, artWidth, artHeight - floorStart, 0, 0, WIDTH, floorDepth);
+  }
+
+  function seoulFloor(time: number, tick: number, salePulse: number) {
+    const { split, underlay } = art.backdrop!;
+    marketBackdrop(backdrop, split, underlay);
+    ground('#f4e6ffad', WIDTH / 2, DEPTH - .15, WIDTH, .14, .03);
+    ground('#d6bfb541', 1.96, 19.96, 3.65, 4.08, .35);
+    ground('#d4b6dd50', 26.5, 5.47, 2.78, 4.39, .30);
+    ground('#735a902f', 24.6, 19.95, 3.90, 3.65, .28);
+
+    if (!backdrop?.naturalWidth) return;
+    if (!flashSale || tick >= flashSale[1]) {
+      const dancers = stageAtlases.dancers;
+      if (dancers?.frames.length) {
+        const beat = reduceMotion.matches ? 0 : time * MATCH_MUSIC_BPM / 60;
+        const pose = seoulDancePoses[Math.floor(beat) % seoulDancePoses.length];
+        const lift = .066 * Math.sin(Math.PI * (beat % 1));
+        // Anchor the performers to the deck painted into the backdrop.
+        const deck = horizon * (1 - .492 / split);
+        shadow(WIDTH / 2, deck / tilt, 2.58, .26, .26);
+        sprite(dancers, pose, WIDTH / 2, deck - lift, 1.43, 3.10);
+      }
+      return;
+    }
+    const stall = arena.shelves[flashSale[0]];
+    // The LED surface in the Seoul backdrop, measured as fractions of the source image.
+    const x = WIDTH * .398, w = WIDTH * .204;
+    const y = horizon * (1 - .332 / split), h = -horizon * .134 / split;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, .06);
+    ctx.clip();
+    ctx.fillStyle = '#59257a';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = `rgba(249, 150, 246, ${.14 + salePulse * .24})`;
+    for (let line = .09; line < h; line += .14) ctx.fillRect(x, y + line, w, .024);
+    goods(stall.types[0], x + .60, y + h - .13, .72);
+    ctx.font = '900 .43px "Outfit Variable", system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff5cb';
+    ctx.fillText(stall.label + ' ×2', x + w / 2 + .39, y + h / 2, w - 1.56);
+    ctx.restore();
   }
 
   function nightFloor() {
@@ -464,6 +524,28 @@ export function market(container: HTMLElement) {
     }
   }
 
+  function seoulScenery() {
+    const booth = SEOUL_PHOTO_BOOTH;
+    const { x, z, w, d } = booth;
+    const height = 2.44;
+    ground('#d8c5edb3', x, z, w + .68, d + .63, .22);
+    shadow(x, z, w + .22, d + .12, .25);
+    queueFixture(booth, height, () => {
+      if (!sprite(stageAtlases.photoBooth, 0, x, (z + d / 2) * tilt, height, w)) {
+        ground('#8b729f', x, z, w, d);
+      }
+    });
+
+    const decor = stageAtlases.decor;
+    if (!decor?.frames.length) return;
+    for (const prop of seoulEdgeProps) {
+      const { frame, x: px, z: pz, w: pw, height: tall } = prop;
+      shadow(px, pz, pw * .87, .47, .17);
+      queueFixture(prop, tall, () =>
+        sprite(decor, frame, px, (pz + prop.d / 2) * tilt, tall, pw));
+    }
+  }
+
   return {
     setArena(next: Arena) {
       if (next.id === arena.id) return;
@@ -538,7 +620,11 @@ export function market(container: HTMLElement) {
       ] : [];
       const night = arena.id === 'night-market';
       const japanese = arena.id === 'japanese-market';
-      const festival = night || japanese;
+      const seoul = arena.id === 'seoul-pop-market';
+      const festival = night || japanese || seoul;
+      const saleBeats = seoul && flashSale ? (tick - flashSale[1] + FLASH_SALE_TICKS) / (TICK_RATE * SEOUL_SALE_BEAT_SECONDS) : -1;
+      const salePulse = !reduceMotion.matches && saleBeats >= 0 && saleBeats < SEOUL_SALE_BEATS
+        ? (1 - saleBeats % 1) ** 3 : 0;
       const wide = width / height >= 1.12;
       const zoom = wide ? Math.min(width / 28.9, height / (festival ? 16.8 : 14.3)) : height / 14.4;
       const targetX = wide ? WIDTH / 2 : own?.x ?? WIDTH / 2;
@@ -547,13 +633,14 @@ export function market(container: HTMLElement) {
       focusZ += (targetZ - focusZ) * .1;
 
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      ctx.fillStyle = night ? '#201f3a' : japanese ? '#553e47' : '#d9eddb';
+      ctx.fillStyle = night ? '#201f3a' : japanese ? '#553e47' : seoul ? '#9583b5' : '#d9eddb';
       ctx.fillRect(0, 0, width, height);
       ctx.translate(width / 2 - focusX * zoom, height / 2 - focusZ * tilt * zoom);
       ctx.scale(zoom, zoom);
 
       if (night) nightFloor();
       else if (japanese) japaneseFloor(time);
+      else if (seoul) seoulFloor(time, tick, salePulse);
       else {
       ground('#699482', 14, 11.27, WIDTH + .45, DEPTH + .85);
       ground('#a2b7a3', 14, 11.10, WIDTH + .25, DEPTH + .3);
@@ -665,8 +752,8 @@ export function market(container: HTMLElement) {
         }
         const onSale = flashSale?.[0] === i && tick < flashSale[1];
         if (onSale) {
-          ground('#ffb86c8c', s.x, s.z, s.w + .65, s.d + 1.20, .29);
-          ground('#ffe49ac0', s.x, edge + .33, s.w + .20, .55, .13);
+          ground(seoul ? '#dc8beb80' : '#ffb86c8c', s.x, s.z, s.w + .65, s.d + 1.20, .29);
+          ground(seoul ? '#ffe4f2a8' : '#ffe49ac0', s.x, edge + .33, s.w + .20, .55, .13);
         }
         shadow(s.x, s.z, s.w + .12, s.d + .13, .16);
         queueFixture(s, tall, () => {
@@ -679,12 +766,22 @@ export function market(container: HTMLElement) {
             const side = i % 2 === 0 ? -1 : 1;
             sprite(stageAtlases.decor, 4, s.x + side * s.w * .47, base, .81, undefined, side > 0);
           }
-          if (onSale) label(s.label + ' ×2', '#883b21', s.x, base - tall + signInset, .34);
-          else label(s.label, signColor, s.x, base - tall + signInset, .28);
+          const signX = s.x + (seoul ? s.w * .14 : 0);
+          const signY = base - tall + signInset;
+          if (onSale) {
+            ctx.save();
+            if (salePulse > 0) {
+              ctx.shadowColor = `rgba(255, 194, 248, ${salePulse})`;
+              ctx.shadowBlur = zoom * pixelRatio * (.08 + salePulse * .28);
+            }
+            label(s.label + ' ×2', seoul ? '#7e287d' : '#883b21', signX, signY, .34);
+            ctx.restore();
+          } else label(s.label, signColor, signX, signY, seoul ? .36 : .28);
         });
       });
       if (night) nightScenery();
       else if (japanese) japaneseScenery();
+      else if (seoul) seoulScenery();
       for (const fixture of festival ? [] : GONDOLAS) {
         const { x, z, w, d } = fixture;
         const edge = z + d / 2;
@@ -706,11 +803,13 @@ export function market(container: HTMLElement) {
           label('%', '#b84231', x, edge * tilt - height + .14, .27);
         });
       }
+      const stageCashier = stageAtlases.cashier;
+      const cashierLift = stageCashier ? .17 : 0;
       arena.checkouts.forEach((fixture, i) => {
         const { x, z, w, d } = fixture;
         const edge = z + d / 2;
         shadow(x, z, w+.24, d+.18);
-        queueFixture(fixture, 1.85, () => {
+        queueFixture(fixture, 1.85 + cashierLift, () => {
           const busy = Boolean(checkoutMask & (1 << i));
           const cheering = time - cheeredAt[i] < 1.4;
           const cycle = (time + i * 1.27) % 6.4;
@@ -722,13 +821,16 @@ export function market(container: HTMLElement) {
           const bob = reduceMotion.matches ? 0 : cheering ? Math.abs(Math.sin((time - cheeredAt[i]) * 13)) * .14 :
             busy ? Math.sin(time * 12) * .026 : Math.sin(time * 2.9 + i) * .018;
           const base = edge * tilt;
-          sprite(cashier, pose, x + .48, base - .61 - bob, 1.22);
+          const cashierY = base - .61 - bob;
+          if (!stageCashier || !sprite(stageCashier, pose, x + .48, cashierY - cashierLift, 1.22)) {
+            sprite(cashier, pose, x + .48, cashierY, 1.22);
+          }
           const counter = stageAtlas(art.counter.atlas);
           if (!counter || !sprite(counter, art.counter.frame, x, base, 1.07, w)) sprite(supermarket, 0, x, base, 1.07, w);
           sprite(decorations, 4, x - w * .43, base + .02, .50);
           sprite(decorations, 7, x + w * .38, base - .59, .22);
           label(String(i + 1), '#216d40', x + .02, base - .31, .34);
-          if (cheering) label('✓', '#247f4c', x + .76, base - 1.96 - bob, .29);
+          if (cheering) label('✓', '#247f4c', x + .76, base - 1.96 - bob - cashierLift, .29);
         });
       });
       for (const [x, z] of festival ? [] : [[1.06, 1.82], [26.9, 1.82], [10.55, 2.05], [17.15, 2.05], [1, 19.8], [27, 19.8]]) {
@@ -1029,7 +1131,7 @@ export function market(container: HTMLElement) {
         const start = scans.get(tag.seat);
         const local = tag.seat === seat;
         const colors = ['#24614f', '#75421e', '#563b77', '#264d71', '#624810', '#763453'];
-        label(local ? 'YOU · ' + tag.text : tag.text, local ? '#123f30' : colors[tag.seat], tag.x, tag.y, local ? .31 : .29);
+        label(local ? 'YOU' : tag.text, local ? '#123f30' : colors[tag.seat], tag.x, tag.y, local ? .31 : .29);
         if (local) {
           const markerWidth = Math.min(32, Math.max(20, zoom * .62)) / zoom;
           const markerTop = tag.y + .28;

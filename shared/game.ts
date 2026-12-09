@@ -28,7 +28,7 @@ export const STOCK = SHELVES.flatMap(shelf => Array.from({ length: 6 }, (_, i) =
   z: shelf.z + (i < 3 ? 1 : -1) * shelf.stockOffset,
   type: shelf.types[i % shelf.types.length],
 })));
-export type StageId = 'supermarket' | 'night-market' | 'japanese-market';
+export type StageId = 'supermarket' | 'night-market' | 'japanese-market' | 'seoul-pop-market';
 type Position = { x: number; z: number };
 type Fixture = Position & { w: number; d: number };
 
@@ -133,9 +133,35 @@ const japaneseMarket: Arena = {
     { x: 10.3, z: 14.1 }, { x: 17.7, z: 14.1 },
   ],
 };
-export const ARENAS: Record<StageId, Arena> = { supermarket, 'night-market': nightMarket, 'japanese-market': japaneseMarket };
+const seoulGoods = [
+  ['Tteokbokki', '🍲', 0xf4785f], ['Gimbap', '🍙', 0x4b9873],
+  ['Hotteok', '🥞', 0xeeae53], ['Light stick', '🌟', 0xf17ab7],
+  ['Pop album', '💿', 0x8edcbd], ['Fish cake skewer', '🍢', 0xe8a173],
+] as const;
+const seoulStalls = [
+  { x: 5.7, z: 4.7, w: 5.15, d: 1.65, types: [0, 5], label: 'Tteokbokki', stockOffset: 1.92 },
+  { x: 22.3, z: 4.7, w: 5.15, d: 1.65, types: [1], label: 'Gimbap', stockOffset: 1.92 },
+  { x: 5.05, z: 12.4, w: 4.85, d: 1.65, types: [2], label: 'Hotteok', stockOffset: 1.88 },
+  { x: 22.95, z: 12.4, w: 4.85, d: 1.65, types: [3, 4], label: 'Idol Shop', stockOffset: 1.88 },
+];
+export const SEOUL_PHOTO_BOOTH = { x: 14, z: 9.4, w: 3.65, d: 2.15 };
+const seoulPopMarket: Arena = {
+  id: 'seoul-pop-market', name: 'Seoul Pop Market',
+  goods: seoulGoods, shelves: seoulStalls, stock: stallStock(seoulStalls),
+  obstacles: [...seoulStalls, SEOUL_PHOTO_BOOTH, ...CHECKOUTS],
+  pads: PADS, checkouts: CHECKOUTS, spawns: supermarket.spawns,
+  orders: [[1,1,0,1,0,0], [0,1,1,0,1,0], [0,0,1,1,0,1], [2,0,0,0,1,1], [0,1,1,1,1,0]],
+  powerLocations: [
+    { x: 10.2, z: 4.9 }, { x: 17.8, z: 4.9 }, { x: 14, z: 3.5 },
+    { x: 10.6, z: 9 }, { x: 17.4, z: 9 }, { x: 14, z: 12.25 },
+    { x: 9.8, z: 13.2 }, { x: 18.2, z: 13.2 }, { x: 5.5, z: 17.9 }, { x: 22.5, z: 17.9 },
+  ],
+};
+export const ARENAS: Record<StageId, Arena> = {
+  supermarket, 'night-market': nightMarket, 'japanese-market': japaneseMarket, 'seoul-pop-market': seoulPopMarket,
+};
 export function stageId(value: unknown): StageId {
-  if (value === 'night-market' || value === 'japanese-market') return value;
+  if (value === 'night-market' || value === 'japanese-market' || value === 'seoul-pop-market') return value;
   return 'supermarket';
 }
 export const NIGHT_PLANTERS = nightPlanters;

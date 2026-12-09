@@ -36,6 +36,10 @@
               <input class="sr" type="radio" name="stage" value="japanese-market">
               <span aria-hidden="true">🌸</span><strong>Japanese Market</strong>
             </label>
+            <label class="stage-card">
+              <input class="sr" type="radio" name="stage" value="seoul-pop-market">
+              <span aria-hidden="true">♫</span><strong>Seoul Pop Market</strong>
+            </label>
           </div>
         </fieldset>
         <fieldset class="practice-panel">
@@ -64,10 +68,14 @@
       <p id="setup-status"></p>
     </header>
     <ul id="setup-roster" class="setup-roster" hidden></ul>
+    <div id="stage-vote" hidden>
+      <div id="stage-vote-grid" class="stage-vote-grid" role="group" aria-label="Stages"></div>
+      <p id="stage-vote-note" role="status"></p>
+    </div>
     <div id="stage-reveal" class="stage-reveal" hidden>
       <div class="stage-reveal-wait" aria-hidden="true">
         <span class="stage-reveal-route">→</span>
-        <p>Selecting a map…</p>
+        <p>Stage selected</p>
       </div>
       <div class="stage-reveal-panel">
         <img id="stage-reveal-art" alt="" decoding="async">

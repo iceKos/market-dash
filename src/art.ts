@@ -65,6 +65,15 @@ export type StageArt = {
 const receipts = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `art/${prefix}${i}.png`);
 const stall = (atlas: string, frame: number, height: number, signInset: number, signColor: string): StallArt =>
   ({ atlas, frame, height, signInset, signColor });
+const anchoredPoses = (path: string, width: number, height: number, anchor: number): AtlasSpec => {
+  return {
+    path, columns: 3, rows: 2, pivot: [.5, anchor / height],
+    frames: Object.fromEntries(Array.from({ length: 6 }, (_, frame) => [
+      frame, { crop: [frame % 3 * width, Math.floor(frame / 3) * height, width, height] as const },
+    ])),
+  };
+};
+const cashierCostume = (path: string) => anchoredPoses(path, 208, 240, 230);
 
 export const STAGE_ART: Record<StageId, StageArt> = {
   supermarket: {
@@ -79,6 +88,7 @@ export const STAGE_ART: Record<StageId, StageArt> = {
   'night-market': {
     preview: 'art/stage-previews/night-market.webp', receipts: receipts('night-receipt-', 7),
     atlases: {
+      cashier: cashierCostume('art/cashier-night.png'),
       stalls: { path: 'art/night-stalls.png', columns: 3, rows: 2 },
       items: { path: 'art/night-items.png', columns: 3, rows: 2 },
       special: { path: 'art/night-pancakes.png', columns: 2, rows: 1 },
@@ -96,6 +106,7 @@ export const STAGE_ART: Record<StageId, StageArt> = {
   'japanese-market': {
     preview: 'art/stage-previews/japanese-market.webp', receipts: receipts('japanese-receipt-', 7),
     atlases: {
+      cashier: cashierCostume('art/cashier-japanese.png'),
       stalls: { path: 'art/japanese-stalls.png', columns: 3, rows: 2 },
       items: { path: 'art/japanese-items.png', columns: 3, rows: 2 },
       special: { path: 'art/japanese-taiyaki.png', columns: 2, rows: 1 },
@@ -108,6 +119,24 @@ export const STAGE_ART: Record<StageId, StageArt> = {
     backdrop: { path: 'art/japanese-street.jpg', split: .392, underlay: '#ddbea6' },
     pickup: { size: .64, fill: '#fff8efeb', stroke: '#92566b' },
     floorVeil: '#00000000', stallGlow: 0, pad: '#ffd4da',
+  },
+  'seoul-pop-market': {
+    preview: 'art/stage-previews/seoul-pop-market.webp', receipts: receipts('seoul-receipt-', 6),
+    atlases: {
+      cashier: cashierCostume('art/cashier-seoul.png'),
+      stalls: { path: 'art/seoul-stalls.png', columns: 2, rows: 2 },
+      items: { path: 'art/seoul-items.png', columns: 3, rows: 2 },
+      photoBooth: { path: 'art/seoul-hanok-photo-booth.png', columns: 1, rows: 1 },
+      decor: { path: 'art/seoul-perimeter.png', columns: 3, rows: 2 },
+      dancers: anchoredPoses('art/seoul-stage-dance.png', 332, 164, 156),
+    },
+    goods: Array.from({ length: 6 }, (_, frame) => ({ atlas: 'items', frame })),
+    stalls: [stall('stalls', 0, 2.78, .49, '#8f3749'), stall('stalls', 1, 2.78, .49, '#215f60'),
+      stall('stalls', 2, 2.68, .50, '#7f4d20'), stall('stalls', 3, 2.74, .55, '#673986')],
+    counter: { atlas: 'shelves', frame: 5 },
+    backdrop: { path: 'art/seoul-concert.jpg', split: .63, underlay: '#a492c1' },
+    pickup: { size: .73, fill: '#fff3dcee', stroke: '#876a9c' },
+    floorVeil: '#00000000', stallGlow: 0, pad: '#86dfb4',
   },
 };
 

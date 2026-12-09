@@ -3,7 +3,7 @@ import type { ChasingChicken } from './chickens.ts';
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { ARENAS, CHECKOUT_TICKS, FLASH_SALE_MULTIPLIER, FLASH_SALE_TICKS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, move, moveDriver, near } from '../shared/game.ts';
-import type { Arena, FlashSale } from '../shared/game.ts';
+import type { Arena, FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK } from '../shared/protocol.ts';
 import { PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
 import type { Blast, ThunderStrike } from '../shared/powerups.ts';
@@ -16,7 +16,7 @@ const KNOCKBACK_TICKS = 11;
 const KNOCKBACK_SPEED = 18;
 
 export type Player = Driver & {
-  seat:number; name:string; character?:number; token:string; userId?:string; socket?:WebSocket; expires:number;
+  seat:number; name:string; character?:number; stageVote?:StageId; token:string; userId?:string; socket?:WebSocket; expires:number;
   inputX:number; inputZ:number; lastInput:number; seq:number; wantDash:boolean; dashEnd:number; hit:boolean;
   impactEnd:number; impactDirection:number; landedEnd:number; knockbackEnd:number;
   speedUntil:number; powerShieldUntil:number; lastPowerId:number; lastPowerKind:PowerKind; powerBlocked:boolean;

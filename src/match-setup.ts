@@ -1,7 +1,7 @@
 import { STAGE_ART, artUrl } from './art.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS } from '../shared/game.ts';
-import { MATCH_STAGES, STAGE_REVEAL_CUE_MS, STAGE_REVEAL_MS } from '../shared/match-setup.ts';
+import { MATCH_STAGES, STAGE_REVEAL_CUE_MS, STAGE_REVEAL_MS, countStageVotes } from '../shared/match-setup.ts';
 import type { SetupPhase, SetupSnapshot } from '../shared/match-setup.ts';
 import type { StageId } from '../shared/game.ts';
 
@@ -9,13 +9,18 @@ function stagePreview(stage: StageId) {
   return artUrl(STAGE_ART[stage].preview);
 }
 
-export function createMatchSetup(root: HTMLElement, pick: (index: number) => void, playReveal: () => void) {
+export function createMatchSetup(root: HTMLElement, actions: {
+  pick: (index: number) => void; vote: (stage: StageId) => void; playReveal: () => void;
+}) {
   const title = root.querySelector<HTMLElement>('#setup-title')!;
   const selectedStage = root.querySelector<HTMLElement>('#setup-stage')!;
   const selectedPreview = root.querySelector<HTMLImageElement>('#setup-stage-preview')!;
   const stageName = root.querySelector<HTMLElement>('#setup-stage-name')!;
   const status = root.querySelector<HTMLElement>('#setup-status')!;
   const roster = root.querySelector<HTMLUListElement>('#setup-roster')!;
+  const votingPanel = root.querySelector<HTMLElement>('#stage-vote')!;
+  const votingGrid = root.querySelector<HTMLElement>('#stage-vote-grid')!;
+  const voteNote = root.querySelector<HTMLElement>('#stage-vote-note')!;
   const reveal = root.querySelector<HTMLElement>('#stage-reveal')!;
   const revealArt = reveal.querySelector<HTMLImageElement>('#stage-reveal-art')!;
   const revealName = reveal.querySelector<HTMLElement>('#stage-reveal-name')!;
@@ -31,11 +36,26 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
   let lastPhase: SetupPhase | undefined;
   let animations: Animation[] = [];
   let revealTimer: number | undefined;
-  // Warm the same images used in character select while the party assembles.
-  const previews = MATCH_STAGES.map(stage => {
+  // The vote cards warm the images used again in the reveal and character select.
+  const voteCards = MATCH_STAGES.map(stage => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'stage-vote-card';
+    button.setAttribute('aria-pressed', 'false');
     const image = new Image();
+    image.alt = '';
+    image.decoding = 'async';
     image.src = stagePreview(stage);
-    return image;
+    const name = document.createElement('strong');
+    name.textContent = ARENAS[stage].name;
+    const count = document.createElement('span');
+    count.className = 'stage-vote-count';
+    button.append(image, name, count);
+    button.onclick = () => {
+      if (snapshot?.phase === 'voting' && performance.now() < deadline) actions.vote(stage);
+    };
+    votingGrid.append(button);
+    return { stage, button, count };
   });
 
   function stopReveal() {
@@ -51,11 +71,11 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
     const cue = STAGE_REVEAL_CUE_MS / duration;
     const name = ARENAS[stage].name;
     reveal.dataset.stage = stage;
-    revealArt.src = previews[MATCH_STAGES.indexOf(stage)].src;
+    revealArt.src = stagePreview(stage);
     revealName.textContent = name;
     function showDestination(withSound: boolean) {
       title.textContent = 'Next stop: ' + name;
-      if (withSound) playReveal();
+      if (withSound) actions.playReveal();
     }
     if (reducedMotion.matches || elapsed >= STAGE_REVEAL_CUE_MS) {
       showDestination(elapsed <= STAGE_REVEAL_CUE_MS + 150 && remainingMs > 0);
@@ -104,17 +124,19 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
     const owner = document.createElement('span');
     owner.className = 'character-owner';
     button.append(portrait, name, owner);
-    button.onclick = () => pick(index);
+    button.onclick = () => actions.pick(index);
     grid.append(button);
     return { button, owner };
   });
 
   function clock() {
-    if (root.hidden || snapshot?.phase !== 'selecting') return;
+    if (root.hidden || !snapshot || (snapshot.phase !== 'voting' && snapshot.phase !== 'selecting')) return;
     const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-    const chosen = snapshot.players.filter(player => player.character !== null).length;
-    const next = chosen + '/' + snapshot.players.length + ' selected · ' + seconds + 's';
+    const voting = snapshot.phase === 'voting';
+    const chosen = snapshot.players.filter(player => voting ? player.vote !== null : player.character !== null).length;
+    const next = chosen + '/' + snapshot.players.length + (voting ? ' voted · ' : ' selected · ') + seconds + 's';
     if (status.textContent !== next) status.textContent = next;
+    if (voting) for (const { button } of voteCards) button.disabled = seconds === 0;
   }
   const clockTimer = window.setInterval(clock, 250);
   window.addEventListener('pagehide', event => {
@@ -127,12 +149,14 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       deadline = performance.now() + next.remainingMs;
       root.hidden = false;
       const waiting = next.phase === 'waiting';
+      const voting = next.phase === 'voting';
       const selecting = next.phase === 'selecting';
       roster.hidden = !waiting;
-      const revealing = next.phase === 'spinning' && next.stage !== null;
+      votingPanel.hidden = !voting;
+      const revealing = next.phase === 'revealing' && next.stage !== null;
       reveal.hidden = !revealing;
       root.classList.toggle('revealing-stage', revealing);
-      if (!revealing && lastPhase === 'spinning') stopReveal();
+      if (!revealing && lastPhase === 'revealing') stopReveal();
       select.hidden = !selecting;
       selectedStage.hidden = !selecting;
 
@@ -144,9 +168,21 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
           item.textContent = player.name + (player.online ? ' · Connected' : ' · Joining');
           return item;
         }));
+      } else if (voting) {
+        title.textContent = 'Vote for a stage';
+        const ownVote = next.players.find(player => player.seat === seat)?.vote;
+        const counts = countStageVotes(next.players.map(player => player.vote));
+        for (const { stage, button, count } of voteCards) {
+          button.setAttribute('aria-pressed', String(stage === ownVote));
+          count.textContent = counts[stage] + (counts[stage] === 1 ? ' vote' : ' votes');
+        }
+        const note = ownVote ? 'Your vote: ' + ARENAS[ownVote].name + '. You can change your vote before voting closes.'
+          : 'Pick one stage. You can change your vote before voting closes.';
+        if (voteNote.textContent !== note) voteNote.textContent = note;
+        clock();
       } else if (revealing && next.stage) {
-        if (lastPhase !== 'spinning') {
-          title.textContent = 'Selecting a map…';
+        if (lastPhase !== 'revealing') {
+          title.textContent = 'Stage selected';
           status.textContent = '';
           openReveal(next.stage, next.remainingMs);
         }
@@ -168,14 +204,15 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       lastPhase = next.phase;
     },
     error(message: string) {
-      error.textContent = message;
+      if (snapshot?.phase === 'voting') voteNote.textContent = message;
+      else error.textContent = message;
     },
     cancel(message: string) {
       snapshot = undefined;
       lastPhase = undefined;
       stopReveal();
       root.classList.remove('revealing-stage');
-      reveal.hidden = select.hidden = roster.hidden = selectedStage.hidden = true;
+      reveal.hidden = select.hidden = roster.hidden = selectedStage.hidden = votingPanel.hidden = true;
       title.textContent = 'Match cancelled';
       status.setAttribute('role','status');
       status.textContent = message;
