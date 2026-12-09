@@ -1,3 +1,4 @@
+import { STAGE_ART, artUrl } from './art.ts';
 import '@fontsource-variable/outfit';
 import './style.css';
 import { createGameAudio } from './audio.ts';
@@ -7,8 +8,8 @@ import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
-import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
-import type { Blast, PowerPickup, PowerStatus } from '../shared/powerups.ts';
+import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE } from '../shared/powerups.ts';
+import type { Blast, PowerPickup, PowerStatus, ThunderStrike, ChickenSnapshot } from '../shared/powerups.ts';
 import type { Driver } from '../shared/protocol.ts';
 import { takeLaunchToken, sessionIdFromUrl, toPlatform } from './naka-platform.ts';
 
@@ -67,6 +68,7 @@ let practiceCharacter: number | undefined;
 let setupCancelled = false;
 const matchCharacters = new Map<number, number>();
 const playerNames = new Map<number, string>();
+const playerPowers = new Map<number, readonly [number, number]>();
 const TICK_MS = 1000 / TICK_RATE;
 let predictionAt = 0;
 let correctionX = 0, correctionZ = 0;
@@ -90,15 +92,19 @@ let flashSale:FlashSale|undefined;
 let audioSnapshotReady=false;
 let lastCountdown=Infinity;
 let knownBlasts=new Set<number>();
+let knownThunder=new Set<number>();
+let knownChickenPhases = new Map<number, number>();
+let currentChickens: readonly ChickenSnapshot[] = [];
+let nextChickenCluck = 0;
 let lastSoundFlags:number|undefined;
 let lastScore=0;
 let view:ReturnType<typeof market>|undefined;
 try{view=market(el('scene'));}
 catch{el('notice').textContent='Your browser could not display the game.';}
-type UI = {players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];flashSale?:FlashSale};
+type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale};
 function text(id:string,value:string){el(id).textContent=value;}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
-const matchSetup = createMatchSetup(el('match-setup'), character => write({type:'pick-character',character}));
+const matchSetup = createMatchSetup(el('match-setup'), character => write({type:'pick-character',character}), () => audio.play('stage-reveal'));
 el('setup-leave').onclick=()=>{
   shouldRetry=false;
   write({type:'leave'});
@@ -128,9 +134,10 @@ function mode(next:typeof phase){
 }
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
+  playerPowers.clear();
   baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
-  audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear();
+  audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear(); knownThunder.clear(); knownChickenPhases.clear(); currentChickens = []; nextChickenCluck = 0;
 }
 function connect(message:Record<string,unknown>,resume=false,requestedStage?:StageId){
   if(socket&&socket.readyState<2)return;
@@ -251,8 +258,7 @@ function updateUI(msg:UI){
     icon.setAttribute('aria-hidden','true');
     const image=new Image();
     image.alt='';
-    const receiptPrefix = {supermarket:'receipt-', 'night-market':'night-receipt-', 'japanese-market':'japanese-receipt-'}[arena.id];
-    image.src=import.meta.env.BASE_URL+'art/'+receiptPrefix+i+'.png';
+    image.src=artUrl(STAGE_ART[arena.id].receipts[i]);
     image.onerror=()=>{icon.textContent=arena.goods[i][1];};
     icon.append(image);
     label.className='order-name';
@@ -294,6 +300,9 @@ function updateUI(msg:UI){
     li.append(value);
     return li;
   }));
+  playerPowers.clear();
+  for (const [id, speed, shield] of msg.powers ?? []) playerPowers.set(id, [speed, shield]);
+  if (msg.power) playerPowers.set(seat, [msg.power[0], msg.power[1]]);
   delivery=msg.delivery;
   const nextPower=msg.power;
   if(nextPower){
@@ -303,7 +312,7 @@ function updateUI(msg:UI){
         else if(nextPower[3]===PowerKind.Speed)audio.play('boost');
       }
       const art = POWER_ART[nextPower[3]];
-      powerNotice=nextPower[4] ? '🛡️ Shield blocked the blast' :
+      powerNotice=nextPower[4] ? '🛡️ Shield blocked the attack' :
         nextPower[3]===PowerKind.Spill ? '💥 Items spilled! Pick them back up.' :
         art.icon + ' ' + art.label;
       powerNoticeUntil=performance.now()+2400;
@@ -314,13 +323,38 @@ function updateUI(msg:UI){
     }
     powerStatus=nextPower;
   }
+  for (const strike of msg.thunder ?? []) {
+    if (knownThunder.has(strike.id)) continue;
+    if (audioSnapshotReady && phase === 'playing') {
+      audio.play('thunder');
+      const hit = strike.targets.find(target => target[0] === seat);
+      powerNotice = strike.caster === seat ? (strike.targets.length ? '⛈ Thunderstorm! Rival carts struck!' : '⛈ Thunderstorm! No rivals in solo.')
+        : hit?.[4] ? '🛡 Shield blocked the lightning!'
+        : '⛈ Lightning! Cart wiped — restock at the shelves!';
+      powerNoticeUntil = performance.now() + 3200;
+    }
+  }
+  knownThunder = new Set((msg.thunder ?? []).map(strike => strike.id));
+  currentChickens = msg.chickens ?? [];
+  for (const [id, owner, target, x, z, heading, chickenPhase] of currentChickens) {
+    if (knownChickenPhases.get(id) === chickenPhase || !audioSnapshotReady || phase !== 'playing') continue;
+    audio.play(chickenPhase === CHICKEN_PHASE.Hit ? 'chicken-hit' : 'chicken', target === seat || owner === seat ? .85 : .35);
+    if (target === seat || owner === seat) {
+      powerNotice = chickenPhase === CHICKEN_PHASE.Chase ? target === seat ? '🐔 Chicken on your tail! Keep moving!' : '🐔 Chicken released — chasing the nearest rival!'
+        : chickenPhase === CHICKEN_PHASE.Blocked ? '🛡 Shield stopped the chicken!'
+        : chickenPhase === CHICKEN_PHASE.Hit ? target === seat ? '🐔 Pecked! Your groceries are safe!' : '🐔 Chicken caught your rival!'
+        : target < 0 ? '🐔 No rivals — chicken flew away!' : '🐔 Chicken flew away!';
+      powerNoticeUntil = performance.now() + 2400;
+    }
+  }
+  knownChickenPhases = new Map(currentChickens.map(chicken => [chicken[0], chicken[6]]));
   if(phase==='playing')audioSnapshotReady=true;
   if(msg.flashSale && msg.flashSale[1]!==flashSale?.[1]){
     text('flash-sale-shop','Flash Sale · '+arena.shelves[msg.flashSale[0]].label);
     if(audioSnapshotReady)audio.play('boost');
   }
   flashSale=msg.flashSale;
-  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale);
+  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale,msg.thunder,msg.chickens);
 }
 function visualPrediction(player:Driver, now:number){
   const visual={...player};
@@ -479,8 +513,15 @@ function frame(now:number){
     const checkoutText=delivery?'Checking out…':inCheckout&&hasGoods?'Stop in the lane to check out':'';
     if(el('delivery').textContent!==checkoutText)text('delivery',checkoutText);
   }
+  const ownDriver = render.get(seat);
+  if (phase === 'playing' && ownDriver && now >= nextChickenCluck && currentChickens.some(chicken =>
+    chicken[6] === CHICKEN_PHASE.Chase && Math.hypot(chicken[3] / 256 - ownDriver.x, chicken[4] / 256 - ownDriver.z) < 8)) {
+    audio.play('chicken', .42); nextChickenCluck = now + 1250;
+  }
+  audio.speedRunning(phase === 'playing' && socket?.readyState === WebSocket.OPEN && powerStatus[0] > estimated && Boolean(ownDriver &&
+    !(ownDriver.flags & KNOCKBACK) && Math.hypot(ownDriver.vx, ownDriver.vz) > .3));
   lastDrawAt=now;
-  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames);
+  view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames,playerPowers);
   requestAnimationFrame(frame);
 }
 const movement=new Set(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD','Space']);
@@ -562,4 +603,7 @@ if(view){
     el('join').hidden=true;text('notice','Opening your Naka Lite room…');toPlatform({type:'ready'});
     connect({type:'naka',token:launchToken,session});
   }
+}
+if (!launchToken && new URLSearchParams(location.search).has('artReview')) {
+  void import('./art-review.ts').then(({ openArtReview }) => openArtReview());
 }

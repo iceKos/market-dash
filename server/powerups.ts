@@ -1,13 +1,21 @@
+import { launchChicken } from './chickens.ts';
 import { legal, near, onPad, TICK_RATE } from '../shared/game.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, PowerKind } from '../shared/powerups.ts';
+import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, PowerKind, THUNDER_EFFECT_TICKS, THUNDER_PICKUP_DELAY } from '../shared/powerups.ts';
+import { packCart } from '../shared/protocol.ts';
 import type { PowerPickup, PowerStatus } from '../shared/powerups.ts';
 import type { Player, Room } from './simulation.ts';
 
 export type RoomPower = { id: number; x: number; z: number; kind: PowerKind; expires: number };
 
+export function choosePowerKind(roll: number, firstPractice = false): PowerKind {
+  if (firstPractice) return roll < .6 ? PowerKind.Speed : PowerKind.Shield;
+  return roll < .34 ? PowerKind.Speed : roll < .62 ? PowerKind.Shield : roll < .80 ? PowerKind.Spill : roll < .90 ? PowerKind.Chicken : PowerKind.Thunder;
+}
+
 export function updatePowerSpawns(room: Room) {
   room.blasts = room.blasts.filter(([, , , tick]) => room.tick - tick < BLAST_TICKS);
-  if (room.tick < room.nextPowerAt || room.powerups.length >= 3) return;
+  room.thunder = room.thunder.filter(strike => room.tick - strike.tick < THUNDER_EFFECT_TICKS);
+  if (room.tick < room.nextPowerAt || room.powerups.length >= 5) return;
 
   const players = room.players.filter(player => !player.forfeited);
   const open = room.arena.powerLocations.filter(point => legal(point.x, point.z, room.arena) && !onPad(point.x, point.z, room.arena)
@@ -20,11 +28,10 @@ export function updatePowerSpawns(room: Room) {
   // Put the first practice pickup near the starting aisle when space allows it.
   const first = room.practice && room.nextPowerId === 0 && open.find(point => point.z > 18);
   const point = first || open[Math.floor(Math.random() * open.length)];
-  const roll = Math.random() * (first ? .75 : 1);
-  const kind = roll < .45 ? PowerKind.Speed : roll < .75 ? PowerKind.Shield : PowerKind.Spill;
+  const kind = choosePowerKind(Math.random(), Boolean(first));
   const lifetime = kind === PowerKind.Spill ? BOMB_FUSE_SECONDS : 21;
   room.powerups.push({ ...point, id: ++room.nextPowerId, kind, expires: room.tick + lifetime * TICK_RATE });
-  room.nextPowerAt = room.tick + (room.practice ? 5 : 7) * TICK_RATE;
+  room.nextPowerAt = room.tick + (room.practice ? 3 : 4) * TICK_RATE;
 }
 
 export function scatterCart(room: Room, player: Player, types: number[], reclaimSeconds = 10) {
@@ -83,6 +90,7 @@ export function expirePowerups(room: Room, players: readonly Player[]) {
 }
 
 export function collectPower(room: Room, player: Player) {
+  if (room.tick < player.collectAfter) return;
   const index = room.powerups.findIndex(power =>
     power.kind !== PowerKind.Spill && near(player.x, player.z, power, .70));
   if (index < 0) return;
@@ -90,7 +98,26 @@ export function collectPower(room: Room, player: Player) {
   const [power] = room.powerups.splice(index, 1);
   recordPower(player, power);
   if (power.kind === PowerKind.Speed) player.speedUntil = room.tick + 4 * TICK_RATE;
-  else player.powerShieldUntil = room.tick + 9 * TICK_RATE;
+  else if (power.kind === PowerKind.Shield) player.powerShieldUntil = room.tick + 9 * TICK_RATE;
+  else if (power.kind === PowerKind.Chicken) launchChicken(room, player, power.id);
+  else if (power.kind === PowerKind.Thunder) {
+    const targets = room.players.filter(target => target !== player && !target.forfeited).map(target => {
+      const blocked = room.tick < target.powerShieldUntil;
+      const cargo = blocked ? 0 : packCart(target.cart);
+      recordPower(target, power, blocked);
+      if (blocked) target.powerShieldUntil = 0;
+      else {
+        // Destroy cargo rather than creating reclaimable Drop records. Already
+        // scanned goods and earned points are untouched, even at Checkout.
+        target.cart.fill(0);
+        target.delivery = 0;
+        target.collectAfter = room.tick + THUNDER_PICKUP_DELAY;
+        target.impactEnd = room.tick + 15;
+      }
+      return [target.seat, target.x, target.z, cargo, blocked] as [number, number, number, number, boolean];
+    });
+    room.thunder.push({ id: power.id, caster: player.seat, tick: room.tick, targets });
+  }
 }
 
 export function powerStatus(player: Player): PowerStatus {

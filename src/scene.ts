@@ -1,64 +1,20 @@
-import { ARENAS, CHECKOUT_TICKS, COCONUT_PANCAKES, COLORS, DEPTH, ENDCAPS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, TAIYAKI, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
-import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK } from '../shared/protocol.ts';
+import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
+import { drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
+import { createPlayerEffects } from './player-effects.ts';
+import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
+import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK, unpackCart } from '../shared/protocol.ts';
 import type { Arena, FlashSale } from '../shared/game.ts';
 import type { Driver } from '../shared/protocol.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind } from '../shared/powerups.ts';
-import type { Blast, PowerPickup } from '../shared/powerups.ts';
+import { BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE } from '../shared/powerups.ts';
+import type { Blast, PowerPickup, ThunderStrike, ChickenSnapshot } from '../shared/powerups.ts';
 import { spriteDirection } from './mochi.ts';
-import { CHARACTERS } from '../shared/characters.ts';
 
-type Frame = { x: number; y: number; w: number; h: number };
+import { CHARACTER_ART, COMMON_ART, CART_ART, STAGE_ART, SCENE_TILT, artUrl } from './art.ts';
+import { loadAtlas, drawSprite } from './sprites.ts';
+import type { Atlas } from './sprites.ts';
 
-function loadAtlas(path: string, columns: number, rows: number, rowEdges?: number[], clearPaleMatte = false) {
-  const image = new Image();
-  const frames: Frame[] = [];
-  let source: CanvasImageSource = image;
-  image.onload = () => {
-    const surface = document.createElement('canvas');
-    surface.width = image.width;
-    surface.height = image.height;
-    const ctx = surface.getContext('2d')!;
-    ctx.drawImage(image, 0, 0);
-    const pixels = ctx.getImageData(0, 0, image.width, image.height);
-    const { data } = pixels;
-    if (clearPaleMatte) {
-      // The generated sheet has a translucent white matte around each pose.
-      for (let i = 0; i < data.length; i += 4) {
-        const darkest = Math.min(data[i], data[i + 1], data[i + 2]);
-        if (darkest > 218) data[i + 3] *= Math.max(0, (245 - darkest) / 27);
-      }
-      ctx.putImageData(pixels, 0, 0);
-      source = surface;
-    }
-    for (let row = 0; row < rows; row++) {
-      for (let column = 0; column < columns; column++) {
-        const left = Math.round(column / columns * image.width);
-        const right = Math.round((column + 1) / columns * image.width);
-        const top = Math.round((rowEdges?.[row] ?? row / rows) * image.height);
-        const bottom = Math.round((rowEdges?.[row + 1] ?? (row + 1) / rows) * image.height);
-        let x0 = right, x1 = left, y0 = bottom, y1 = top;
-        for (let y = top; y < bottom; y++) {
-          for (let x = left; x < right; x++) {
-            if (data[(y * image.width + x) * 4 + 3] < 156) continue;
-            x0 = Math.min(x, x0);
-            x1 = Math.max(x, x1);
-            y0 = Math.min(y, y0);
-            y1 = Math.max(y, y1);
-          }
-        }
-        frames.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
-      }
-    }
-  };
-  image.src = import.meta.env.BASE_URL + path;
-  return { get source() { return source; }, frames };
-}
-
-type Atlas = ReturnType<typeof loadAtlas>;
-const tilt = .54;
+const tilt = SCENE_TILT;
 const emptyCart: readonly number[] = [];
-const teamColor = (seat: number) => '#' + COLORS[seat].toString(16).padStart(6, '0');
-const goodsFrames = [6, 7, 8, 9, 10, 11];
 
 export function market(container: HTMLElement) {
   const canvas = document.createElement('canvas');
@@ -67,37 +23,28 @@ export function market(container: HTMLElement) {
   const ctx = context;
   container.append(canvas);
 
-  const mochi = loadAtlas('mochi-walk.png', 5, 3, [0, .342, .665, 1], true);
+  const mochi = loadAtlas(CHARACTER_ART[0].atlas);
   const characterAtlases = new Map<number, Atlas>([[0, mochi]]);
   function characterAtlas(index: number) {
     const found = characterAtlases.get(index);
     if (found) return found;
 
-    const character = CHARACTERS[index];
+    const character = CHARACTER_ART[index];
     if (!character) return mochi;
-    const atlas = loadAtlas(character.sprite, 5, 3);
+    const atlas = loadAtlas(character.atlas);
     characterAtlases.set(index, atlas);
     return atlas;
   }
 
-  const props = loadAtlas('art/market-sprites.png', 4, 3, [0, .37, .70, 1]);
-  const newShelves = loadAtlas('art/reference-store.png', 3, 2);
-  const cashier = loadAtlas('art/cashier-cat.png', 6, 1);
-  const windows = loadAtlas('art/reference-windows.png', 1, 1);
-  const supermarket = loadAtlas('art/supermarket-fixtures.png', 2, 2);
-  const extras = loadAtlas('art/market-extras.png', 3, 2);
-  const decorations = loadAtlas('art/market-decor.png', 4, 2);
+  const common = Object.fromEntries(Object.entries(COMMON_ART).map(([key, spec]) => [key, loadAtlas(spec)]));
+  const { props, shelves: newShelves, cashier, windows, fixtures: supermarket, extras, decorations, carts, chicken, thunderPickup } = common;
+  const stageCache = new Map<string, { atlases: Record<string, Atlas>; backdrop?: HTMLImageElement }>();
   let arena = ARENAS.supermarket;
-  let nightStalls: Atlas | undefined;
-  let nightItems: Atlas | undefined;
-  let pancakes: Atlas | undefined;
-  let nightDecor: Atlas | undefined;
-  let waterfront: HTMLImageElement | undefined;
-  let japaneseStalls: Atlas | undefined;
-  let japaneseItems: Atlas | undefined;
-  let taiyaki: Atlas | undefined;
-  let japaneseStreet: HTMLImageElement | undefined;
-  const carts = loadAtlas('art/cart-sprites.png', 5, 1);
+  let art = STAGE_ART[arena.id];
+  let stageAtlases: Record<string, Atlas> = {};
+  let backdrop: HTMLImageElement | undefined;
+  const stageAtlas = (key: string) => stageAtlases[key] ?? common[key];
+  const debugArt = new URLSearchParams(location.search).has('artDebug');
   const tile = new Image();
   tile.src = import.meta.env.BASE_URL + 'art/market-floor.jpg';
   let floorPattern: CanvasPattern | null = null;
@@ -119,6 +66,7 @@ export function market(container: HTMLElement) {
   new ResizeObserver(resize).observe(container);
   resize();
 
+  const playerEffects = createPlayerEffects();
   let stockMask = 0;
   let flashSale: FlashSale | undefined;
   let drops: number[][] = [];
@@ -128,6 +76,9 @@ export function market(container: HTMLElement) {
   let sales: number[] | undefined;
   let scans = new Map<number, number>();
   let blasts: readonly Blast[] = [];
+  let thunder: readonly ThunderStrike[] = [];
+  let chickens: readonly ChickenSnapshot[] = [];
+  const chickenViews = new Map<number, { x: number; z: number; heading: number }>();
   const cheeredAt = arena.pads.map(() => -Infinity);
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let focusX = WIDTH / 2;
@@ -181,18 +132,8 @@ export function market(container: HTMLElement) {
     ctx.fill();
   }
 
-  function sprite(atlas: Atlas, index: number, x: number, y: number, height: number, width?: number, mirror = false, angle = 0) {
-    const frame = atlas.frames[index];
-    if (!frame || frame.w <= 0 || frame.h <= 0) return false;
-    const w = width ?? height * frame.w / frame.h;
-    ctx.save();
-    ctx.translate(x, y);
-    if (angle) ctx.rotate(angle);
-    if (mirror) ctx.scale(-1, 1);
-    ctx.drawImage(atlas.source, frame.x, frame.y, frame.w, frame.h, -w / 2, -height, w, height);
-    ctx.restore();
-    return true;
-  }
+  const sprite = (atlas: Atlas, index: number, x: number, y: number, height: number, width?: number, mirror = false, angle = 0) =>
+    drawSprite(ctx, atlas, index, x, y, height, width, mirror, angle);
 
   function storefrontWall() {
     const frame = windows.frames[0];
@@ -318,13 +259,9 @@ export function market(container: HTMLElement) {
   }
 
   function goods(type: number, x: number, y: number, size: number) {
-    if (arena.id === 'night-market') {
-      if (type === COCONUT_PANCAKES && pancakes && sprite(pancakes, 1, x, y, size)) return;
-      if (nightItems && sprite(nightItems, type, x, y, size)) return;
-    } else if (arena.id === 'japanese-market') {
-      if (type === TAIYAKI && taiyaki && sprite(taiyaki, 1, x, y, size)) return;
-      if (japaneseItems && sprite(japaneseItems, type, x, y, size)) return;
-    } else if (sprite(props, goodsFrames[type], x, y, size)) return;
+    const ref = art.goods[type];
+    const atlas = ref && stageAtlas(ref.atlas);
+    if (atlas && sprite(atlas, ref.frame, x, y, size)) return;
     ctx.font = `${size}px "Outfit Variable", system-ui`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
@@ -345,7 +282,9 @@ export function market(container: HTMLElement) {
   }
 
   function nightFloor() {
-    marketBackdrop(waterfront, .292, '#242048');
+    marketBackdrop(backdrop, art.backdrop!.split, art.backdrop!.underlay);
+    ctx.fillStyle = art.floorVeil;
+    ctx.fillRect(0, 0, WIDTH, DEPTH * tilt);
     // Paint the paths around the center island on top of the cobblestones.
     const island = NIGHT_PLANTERS[0];
     ctx.save();
@@ -389,8 +328,8 @@ export function market(container: HTMLElement) {
   }
 
   function nightScenery() {
-    if (!nightDecor) return;
-    const atlas = nightDecor;
+    const atlas = stageAtlases.decor;
+    if (!atlas) return;
 
     for (const [i, fixture] of NIGHT_PLANTERS.entries()) {
       const { x, z, w, d } = fixture;
@@ -417,7 +356,7 @@ export function market(container: HTMLElement) {
   }
 
   function japaneseFloor(time: number) {
-    marketBackdrop(japaneseStreet, .392, '#ddbea6');
+    marketBackdrop(backdrop, art.backdrop!.split, art.backdrop!.underlay);
 
     // Paving inlays mark the clear route between the blossom planters.
     ctx.save();
@@ -444,8 +383,8 @@ export function market(container: HTMLElement) {
   }
 
   function japaneseScenery() {
-    if (!japaneseStalls) return;
-    const atlas = japaneseStalls;
+    const atlas = stageAtlases.stalls;
+    if (!atlas) return;
     for (const [i, fixture] of SAKURA_PLANTERS.entries()) {
       const { x, z, w, d } = fixture;
       const edge = z + d / 2;
@@ -463,25 +402,20 @@ export function market(container: HTMLElement) {
       if (next.id === arena.id) return;
       arena = next;
       fixtureOpacity.clear();
+      playerEffects.reset();
       flashSale = undefined;
-      if (arena.id === 'night-market') {
-        nightStalls ??= loadAtlas('art/night-stalls.png', 3, 2);
-        nightItems ??= loadAtlas('art/night-items.png', 3, 2);
-        pancakes ??= loadAtlas('art/night-pancakes.png', 2, 1);
-        nightDecor ??= loadAtlas('art/night-decor.png', 3, 2);
-        if (!waterfront) {
-          waterfront = new Image();
-          waterfront.src = import.meta.env.BASE_URL + 'art/night-waterfront.jpg';
+      art = STAGE_ART[arena.id];
+      let cached = stageCache.get(arena.id);
+      if (!cached) {
+        cached = { atlases: Object.fromEntries(Object.entries(art.atlases).map(([key, spec]) => [key, loadAtlas(spec)])) };
+        if (art.backdrop) {
+          cached.backdrop = new Image();
+          cached.backdrop.src = artUrl(art.backdrop.path);
         }
-      } else if (arena.id === 'japanese-market') {
-        japaneseStalls ??= loadAtlas('art/japanese-stalls.png', 3, 2);
-        japaneseItems ??= loadAtlas('art/japanese-items.png', 3, 2);
-        taiyaki ??= loadAtlas('art/japanese-taiyaki.png', 2, 1);
-        if (!japaneseStreet) {
-          japaneseStreet = new Image();
-          japaneseStreet.src = import.meta.env.BASE_URL + 'art/japanese-street.jpg';
-        }
+        stageCache.set(arena.id, cached);
       }
+      stageAtlases = cached.atlases;
+      backdrop = cached.backdrop;
       stockMask = (1 << arena.stock.length) - 1;
       drops = [];
       dropFlights.clear();
@@ -490,11 +424,12 @@ export function market(container: HTMLElement) {
       sales = undefined;
       scans.clear();
       blasts = [];
+      thunder = []; chickens = []; chickenViews.clear();
       cheeredAt.fill(-Infinity);
       for (const driver of drivers) driver.visible = false;
     },
     preloadCharacter: characterAtlas,
-    updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale) {
+    updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale, nextThunder: readonly ThunderStrike[] = [], nextChickens: readonly ChickenSnapshot[] = []) {
       stockMask = stock;
       flashSale = nextFlashSale;
       drops = items;
@@ -504,19 +439,34 @@ export function market(container: HTMLElement) {
       checkoutMask = scanning;
       scans = new Map(nextScans);
       blasts = nextBlasts;
+      thunder = nextThunder; chickens = nextChickens;
+      const ids = new Set(chickens.map(chicken => chicken[0]));
+      for (const id of chickenViews.keys()) if (!ids.has(id)) chickenViews.delete(id);
       const previousSales = sales;
       if (nextSales && previousSales) nextSales.forEach((count, lane) => {
         if (count > previousSales[lane]) cheeredAt[lane] = performance.now() / 1000;
       });
       sales = nextSales;
     },
-    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>, playerNames?: ReadonlyMap<number, string>) {
+    render(time: number, states: Map<number, Driver>, seat: number, cart: ReadonlyMap<number, readonly number[]>, playersVisible: Set<number>, practiceCharacter?: number, tick = 0, matchCharacters?: ReadonlyMap<number, number>, playerNames?: ReadonlyMap<number, string>, playerPowers?: ReadonlyMap<number, readonly [number, number]>) {
       const own = states.get(seat);
+      const chasedSeats = new Set(chickens.filter(chicken => chicken[6] === CHICKEN_PHASE.Chase).map(chicken => chicken[2]));
+      const shocks = new Map<number, { strike: ThunderStrike; target: ThunderStrike['targets'][number]; age: number }>();
+      for (const strike of thunder) {
+        const age = (tick - strike.tick) / TICK_RATE;
+        if (age < 0 || age >= 1.8) continue;
+        for (const target of strike.targets) shocks.set(target[0], { strike, target, age });
+      }
       const frameSeconds = Math.min(.05, Math.max(0, time - lastFrame));
       fadeStep = reduceMotion.matches ? 1 : 1 - Math.exp(-17 * frameSeconds);
       lastFrame = time;
+      const ownCharacterIndex = matchCharacters?.get(seat) ?? practiceCharacter ?? seat;
+      const ownArt = CHARACTER_ART[ownCharacterIndex] ?? CHARACTER_ART[0];
+      const ownView = spriteDirection(own?.heading ?? 0);
+      const [ownOffsetX, ownOffsetY] = ownArt.viewOffsets[ownView.view];
       localSilhouette = own && playersVisible.has(seat) ? [
-        { x: own.x - Math.sin(own.heading) * .40, z: own.z - Math.cos(own.heading) * .40, width: 1.02 },
+        { x: own.x - Math.sin(own.heading) * ownArt.driverOffset + ownOffsetX * (ownView.mirror ? -1 : 1),
+          z: own.z - Math.cos(own.heading) * ownArt.driverOffset + ownOffsetY / tilt, width: 1.02 },
         { ...cartPosition(own, arena), width: 1.2 },
       ] : [];
       const night = arena.id === 'night-market';
@@ -611,7 +561,7 @@ export function market(container: HTMLElement) {
         const scanning = Boolean(checkoutMask & (1 << index));
         ground(festival ? '#6e405c' : '#43836a', x, z + .12, 3.23, 2.21, .24);
         ground(festival ? '#ffe2a0' : '#fffef1', x, z, PAD_W, PAD_D, .23);
-        ground(occupied || scanning ? '#b6ef9d' : night ? '#77d7b8' : japanese ? '#ffd4da' : '#8cdea9', x, z, 3.01, 1.97, .18);
+        ground(occupied || scanning ? '#b6ef9d' : art.pad, x, z, 3.01, 1.97, .18);
         ctx.fillStyle = '#134f37';
         ctx.font = '900 .29px "Outfit Variable", system-ui';
         ctx.textAlign = 'center';
@@ -629,21 +579,13 @@ export function market(container: HTMLElement) {
       }
       // Keep the width aligned with each physical fixture and tune its height
       // to the shape of the artwork in the same camera projection.
-      const departmentLooks = [
-        { height: 1.97, signInset: .24, signColor: '#245d38' },
-        { height: 2.04, signInset: .27, signColor: '#285b93' },
-        { height: 2.28, signInset: .16, signColor: '#a65731' },
-        { height: 2.21, signInset: .17, signColor: '#247061' },
-        { height: 2.63, signInset: .22, signColor: '#176458' },
-      ];
       arena.shelves.forEach((s, i) => {
         const edge = s.z + s.d / 2;
-        const { height, signInset, signColor } = departmentLooks[i];
-        const isPancakeStall = night && s.types.includes(COCONUT_PANCAKES);
-        const isTaiyakiStall = japanese && s.types.includes(TAIYAKI);
-        const tall = japanese ? (isTaiyakiStall ? 2.63 : 2.42) : night && !isPancakeStall ? (i < 2 ? 2.45 : 2.72) : height;
-        if (night) {
+        const look = art.stalls[i];
+        const { height: tall, signInset, signColor } = look;
+        if (art.stallGlow > 0) {
           ctx.save();
+          ctx.globalAlpha = art.stallGlow;
           ctx.translate(s.x, edge * tilt - .10);
           ctx.scale(1, .46);
           const radius = s.w * .72;
@@ -662,19 +604,16 @@ export function market(container: HTMLElement) {
         shadow(s.x, s.z, s.w + .12, s.d + .13, .16);
         queueFixture(s, tall, () => {
           const base = edge * tilt;
-          const atlas = isPancakeStall ? pancakes : isTaiyakiStall ? taiyaki : night ? nightStalls : japanese ? japaneseStalls : newShelves;
-          const stallFrame = isPancakeStall || isTaiyakiStall ? 0 : i;
-          if (!atlas || !sprite(atlas, stallFrame, s.x, base, tall, s.w)) {
-            sprite(props, stallFrame, s.x, base, tall, s.w);
+          const atlas = stageAtlas(look.atlas);
+          if (!atlas || !sprite(atlas, look.frame, s.x, base, tall, s.w)) {
+            ground('#b4c8a2', s.x, s.z, s.w, s.d);
           }
-          if (night && nightDecor) {
+          if (night && stageAtlases.decor) {
             const side = i % 2 === 0 ? -1 : 1;
-            sprite(nightDecor, 4, s.x + side * s.w * .47, base, .81, undefined, side > 0);
+            sprite(stageAtlases.decor, 4, s.x + side * s.w * .47, base, .81, undefined, side > 0);
           }
-          const labelColor = night ? ['#804537','#874063','#374c7f','#81552b', signColor][i]
-            : japanese ? ['#30485d','#9b3c3d','#7e4669','#246858','#724b67'][i] : signColor;
           if (onSale) label(s.label + ' ×2', '#883b21', s.x, base - tall + signInset, .34);
-          else label(s.label, labelColor, s.x, base - tall + signInset, .28);
+          else label(s.label, signColor, s.x, base - tall + signInset, .28);
         });
       });
       if (night) nightScenery();
@@ -717,8 +656,8 @@ export function market(container: HTMLElement) {
             busy ? Math.sin(time * 12) * .026 : Math.sin(time * 2.9 + i) * .018;
           const base = edge * tilt;
           sprite(cashier, pose, x + .48, base - .61 - bob, 1.22);
-          const counter = night ? nightStalls : japanese ? japaneseStalls : newShelves;
-          if (!counter || !sprite(counter, 5, x, base, 1.07, w)) sprite(supermarket, 0, x, base, 1.07, w);
+          const counter = stageAtlas(art.counter.atlas);
+          if (!counter || !sprite(counter, art.counter.frame, x, base, 1.07, w)) sprite(supermarket, 0, x, base, 1.07, w);
           sprite(decorations, 4, x - w * .43, base + .02, .50);
           sprite(decorations, 7, x + w * .38, base - .59, .22);
           label(String(i + 1), '#216d40', x + .02, base - .31, .34);
@@ -741,11 +680,17 @@ export function market(container: HTMLElement) {
       }
 
       function looseGoods(x: number, z: number, type: number, phase: number, size: number) {
-        shadow(x, z, size * .82, size * .59, .15);
-        drawList.push({ depth: z, draw: () => goods(type, x, z * tilt - .10 - .075 * Math.sin(time * 4 + phase), size) });
+        shadow(x, z, size * .94, size * .68, .22);
+        // A quiet, stable base separates collectible goods from painted scenery.
+        ctx.beginPath();
+        ctx.ellipse(x, z * tilt, size * .55, size * .55 * tilt, 0, 0, Math.PI * 2);
+        ctx.fillStyle = art.pickup.fill; ctx.fill();
+        ctx.strokeStyle = art.pickup.stroke; ctx.lineWidth = .035; ctx.stroke();
+        const bob = reduceMotion.matches ? 0 : .045 * Math.sin(time * 4 + phase);
+        drawList.push({ depth: z, draw: () => goods(type, x, z * tilt - .10 - bob, size) });
       }
       arena.stock.forEach((item, i) => {
-        if (stockMask & (1 << i)) looseGoods(item.x, item.z, item.type, i, .50);
+        if (stockMask & (1 << i)) looseGoods(item.x, item.z, item.type, i, art.pickup.size);
       });
       for (const [id, packedX, packedZ, type, owner] of drops) {
         const x = packedX / 256, z = packedZ / 256;
@@ -793,7 +738,9 @@ export function market(container: HTMLElement) {
         ctx.ellipse(x, y, .55 + pulse * .05, .29 + pulse * .024, 0, 0, Math.PI * 2);
         ctx.stroke();
         drawList.push({ depth: z, draw: () => {
-          if (!sprite(extras, 3 + kind, x, y - .14 - pulse * .08, .86)) {
+          if (kind === PowerKind.Thunder) sprite(thunderPickup, 0, x, y - .14 - (reduceMotion.matches ? 0 : pulse * .04), 1.10);
+          else if (kind === PowerKind.Chicken) drawChickenPickup(ctx, chicken, x, y - .14, time, reduceMotion.matches);
+          else if (!sprite(extras, 3 + kind, x, y - .14 - pulse * .08, .86)) {
             ctx.font = '.68px system-ui';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
@@ -818,6 +765,7 @@ export function market(container: HTMLElement) {
         const state = states.get(i);
         if (!state || !playersVisible.has(i)) {
           player.visible = false;
+          playerEffects.hide(i);
           return;
         }
         const { x, z } = state;
@@ -863,17 +811,20 @@ export function market(container: HTMLElement) {
         const actionRow = dashing ? 1 + Math.floor((time - player.dashAt) * 16) % 2 : wave >= 0 ? 1 : 2;
         const poseWeight = knockedBack || impact < .20 ? 0 : dashing ? 1 : stepWeight;
         const dx = Math.sin(player.heading), dz = Math.cos(player.heading);
-        const turtleX = x - dx * .40, turtleZ = z - dz * .40;
+        const characterIndex = matchCharacters?.get(i) ?? (i === seat ? practiceCharacter ?? i : i);
+        const characterArt = CHARACTER_ART[characterIndex] ?? CHARACTER_ART[0];
+        const [offsetX, offsetY] = characterArt.viewOffsets[view];
+        const turtleX = x - dx * characterArt.driverOffset, turtleZ = z - dz * characterArt.driverOffset;
         const { x: cartX, z: cartZ } = cartPosition({ x, z, heading: player.heading }, arena);
         const impactX = Math.sin(recoilAngle) * recoil;
         const impactZ = Math.cos(recoilAngle) * recoil;
         const lean = (dashing ? dx * .20 : 0) + recoil * Math.sin(recoilAngle) * .38;
         const compression = (dashing ? .04 : 0) + Math.max(0, recoil) * .12;
-        const bodyHeight = 1.87 * (1 - compression);
-        const bodyX = turtleX + impactX * .29;
+        const bodyHeight = characterArt.height * (1 - compression);
+        const bodyX = turtleX + impactX * .29 + offsetX * (mirror ? -1 : 1);
         const hop = knockedBack && !reduceMotion.matches ? Math.sin(Math.PI * impact) * .24 : 0;
         const bob = dashing || reduceMotion.matches ? 0 : Math.abs(wave) * player.walkWeight * .03;
-        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob - hop;
+        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob - hop + offsetY;
         const basketX = cartX + impactX * .19;
         const basketY = cartZ * tilt + impactZ * .10 - hop * .55;
         const items = cart.get(i) ?? emptyCart;
@@ -883,7 +834,20 @@ export function market(container: HTMLElement) {
         const pickup = Math.max(0, 1 - (time - player.pickupAt) * 3);
         shadow(turtleX, turtleZ - .05, 1.04, .72, .25);
         shadow(cartX, cartZ, 1.22, 1.02);
+        const power = playerPowers?.get(i);
+        const boosted = Boolean(power && power[0] > tick);
+        const shielded = Boolean(power && power[1] > tick);
+        playerEffects.update(i, turtleX, turtleZ, player.heading, moving, dashing, boosted, shielded, time, reduceMotion.matches);
         if (dashing) dashTrail(turtleX, turtleZ * tilt, dx, dz);
+        if (boosted) drawList.push({ depth: Math.min(turtleZ, cartZ) - .005, draw: () =>
+          playerEffects.speed(ctx, i, bodyX, bodyY, time, moving, reduceMotion.matches) });
+        const domeX = x + dx * .08, domeY = (z + dz * .08) * tilt;
+        if (shielded) {
+          drawList.push({ depth: Math.min(turtleZ, cartZ) - .01, draw: () =>
+            playerEffects.shield(ctx, i, domeX, domeY, characterArt.height, time, false, reduceMotion.matches) });
+          drawList.push({ depth: Math.max(turtleZ, cartZ) + .02, draw: () =>
+            playerEffects.shield(ctx, i, domeX, domeY, characterArt.height, time, true, reduceMotion.matches) });
+        }
         if (i === seat) {
           ctx.beginPath();
           ctx.ellipse(x, z * tilt, .81, .43, 0, 0, Math.PI * 2);
@@ -896,27 +860,34 @@ export function market(container: HTMLElement) {
           ctx.lineWidth = .085;
           ctx.stroke();
         }
-        const atlas = characterAtlas(matchCharacters?.get(i) ?? (i === seat ? practiceCharacter ?? i : i));
+        const shock = shocks.get(i);
+        const electrocuted = shock && !shock.target[4] && shock.age < .85;
+        const atlas = characterAtlas(characterIndex);
         drawList.push({ depth: turtleZ, draw: () => {
           const sheet = atlas.frames[view]?.h > 0 ? atlas : mochi;
           const planted = sheet.frames[view];
           if (!planted || planted.h <= 0) return;
           const bodyWidth = bodyHeight * planted.w / planted.h;
+          ctx.save();
+          if (electrocuted) ctx.globalAlpha = .12;
           if (poseWeight < .99) {
             sprite(sheet, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
           }
           if (poseWeight > .01) {
             ctx.save();
-            ctx.globalAlpha = poseWeight;
+            ctx.globalAlpha *= poseWeight;
             const stepFrame = view + actionRow * 5;
             if (!sprite(sheet, stepFrame, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean) && poseWeight >= .99) {
               sprite(sheet, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
             }
             ctx.restore();
           }
+          ctx.restore();
         } });
+        if (shock && !shock.target[4]) drawList.push({ depth: Math.max(turtleZ, cartZ) + .04, draw: () =>
+          drawShockSkeleton(ctx, bodyX, bodyY, bodyHeight, characterIndex, shock.age, reduceMotion.matches) });
         drawList.push({ depth: cartZ, draw: () => {
-          sprite(carts, view, basketX, basketY, .90, view === 2 ? 1.31 : 1.20, mirror, lean * .36);
+          sprite(carts, view, basketX, basketY, CART_ART.height, CART_ART.widths[view], mirror, lean * .36);
           items.forEach((type, index) => {
             const offset = (index - (count - 1) / 2) * .18;
             const tier = count > 2 && index % 2 ? .09 : 0;
@@ -932,10 +903,59 @@ export function market(container: HTMLElement) {
         const name = playerNames?.get(i)?.trim() || 'P' + (i + 1);
         const letters = Array.from(name);
         const shortName = letters.length > 20 ? letters.slice(0, 19).join('') + '…' : name;
-        tags.push({ seat: i, text: shortName, x: bodyX, y: bodyY - bodyHeight - .34 });
+        tags.push({ seat: i, text: shortName + (chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - .34 });
       });
+      for (const [id, owner, target, packedX, packedZ, angle, phase, phaseTick] of chickens) {
+        const x = packedX / 256, z = packedZ / 256, heading = angle * Math.PI / 128;
+        let visual = chickenViews.get(id);
+        if (!visual || Math.hypot(visual.x - x, visual.z - z) > 3) {
+          visual = { x, z, heading }; chickenViews.set(id, visual);
+        }
+        const blend = reduceMotion.matches ? 1 : 1 - Math.exp(-20 * frameSeconds);
+        visual.x += (x - visual.x) * blend; visual.z += (z - visual.z) * blend;
+        visual.heading += Math.atan2(Math.sin(heading - visual.heading), Math.cos(heading - visual.heading)) * blend;
+        const pose = { ...visual }, age = Math.max(0, (tick - phaseTick) / TICK_RATE);
+        drawList.push({ depth: pose.z + .02, draw: () => {
+          drawChicken(ctx, chicken, pose.x, pose.z * tilt, pose.heading, time, phase, age, reduceMotion.matches);
+          if (phase !== CHICKEN_PHASE.Chase) drawChickenFeathers(ctx, pose.x, pose.z * tilt, age, phase === CHICKEN_PHASE.Blocked, reduceMotion.matches);
+          if (phase === CHICKEN_PHASE.Chase && target === seat) label('After you!', '#9b5429', pose.x, pose.z * tilt - 1.25, .22);
+        } });
+      }
+      const newestStorm = thunder.at(-1);
+      if (newestStorm) drawStormShade(ctx, WIDTH, DEPTH, (tick - newestStorm.tick) / TICK_RATE, reduceMotion.matches);
+      playerEffects.dust(ctx, time, (depth, draw) => drawList.push({ depth, draw }));
       drawList.sort((a, b) => a.depth - b.depth);
       for (const entry of drawList) entry.draw();
+      for (const [targetSeat, shock] of shocks) {
+        const [, sx, sz, packed, blocked] = shock.target;
+        const driver = states.get(targetSeat);
+        drawThunderStrike(ctx, driver?.x ?? sx, (driver?.z ?? sz) * tilt, shock.age,
+          shock.strike.id * 7 + targetSeat * 19, blocked, reduceMotion.matches);
+        if (!blocked && shock.age < .85) {
+          const t = shock.age / .85;
+          const lost = unpackCart(packed, arena.goods.length).flatMap((count, type) => Array<number>(count).fill(type));
+          ctx.save(); ctx.globalAlpha = (1 - t) ** 1.5;
+          lost.forEach((type, index) => {
+            const angle = index * Math.PI * 2 / Math.max(1, lost.length) + targetSeat;
+            const distance = reduceMotion.matches ? .55 : .45 + t * 1.9;
+            goods(type, sx + Math.cos(angle) * distance, sz * tilt + Math.sin(angle) * distance * tilt - .6 - Math.sin(t * Math.PI) * .85, .48);
+          });
+          ctx.restore();
+        }
+      }
+      if (debugArt) {
+        for (const fixture of arena.obstacles) {
+          ctx.strokeStyle = '#ff3b83'; ctx.lineWidth = .035;
+          ctx.strokeRect(fixture.x - fixture.w / 2, (fixture.z - fixture.d / 2) * tilt, fixture.w, fixture.d * tilt);
+        }
+        for (const state of states.values()) {
+          const cart = cartPosition(state, arena);
+          for (const point of [state, cart]) {
+            ctx.beginPath(); ctx.ellipse(point.x, point.z * tilt, .10, .10 * tilt, 0, 0, Math.PI * 2);
+            ctx.fillStyle = '#ff3b83'; ctx.fill();
+          }
+        }
+      }
       // Keep names legible in front of fixtures, and draw the local marker last.
       tags.sort((a, b) => Number(a.seat === seat) - Number(b.seat === seat));
       for (const tag of tags) {

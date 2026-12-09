@@ -1,6 +1,6 @@
 export type GameSound =
-  'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
-  'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning';
+  'stage-reveal' | 'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
+  'chicken' | 'chicken-hit' | 'thunder' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning';
 
 type MusicMode = 'lobby' | 'playing' | 'finished';
 type Levels = { music: number; effects: number; muted: boolean };
@@ -48,6 +48,9 @@ export function createGameAudio() {
   let mode: MusicMode = 'lobby';
   let nextBeat = 0;
   let step = 0;
+  let runningFast = false;
+  let nextRunBeat = 0;
+  let runStep = 0;
 
   function applyLevels() {
     if (!context || !music || !effects || !master) return;
@@ -82,6 +85,7 @@ export function createGameAudio() {
     }
     const voice = context.createBufferSource();
     voice.buffer = noiseBuffer;
+    voice.loop = duration > .48;
     const filter = context.createBiquadFilter();
     filter.type = type;
     filter.frequency.value = cutoff;
@@ -124,6 +128,21 @@ export function createGameAudio() {
     }
   }
 
+  function scheduleRunning() {
+    if (!runningFast || !context || !effects || context.state !== 'running' || document.hidden || levels.muted || !levels.effects) return;
+    const now = context.currentTime;
+    if (nextRunBeat < now) nextRunBeat = now + .012;
+    while (nextRunBeat < now + .10) {
+      // Quick footsteps under an electric zip/wind rhythm. Short voices let the
+      // sound stop naturally within about 200 ms when movement or the boost ends.
+      noise(effects, nextRunBeat, .10, 2200, .048, 'highpass');
+      tone(effects, nextRunBeat, runStep % 2 ? 420 : 290, .075, .025, 'sawtooth', runStep % 2 ? 1050 : 760);
+      tone(effects, nextRunBeat, 165, .045, .08, 'sine', 72);
+      nextRunBeat += .12;
+      runStep++;
+    }
+  }
+
   function unlock() {
     if (!context) {
       try {
@@ -144,7 +163,7 @@ export function createGameAudio() {
       effects.connect(master);
       master.connect(limiter).connect(context.destination);
       applyLevels();
-      window.setInterval(scheduleMusic, 55);
+      window.setInterval(() => { scheduleMusic(); scheduleRunning(); }, 55);
     }
     if (context.state === 'suspended') void context.resume().then(scheduleMusic).catch(() => {});
   }
@@ -161,13 +180,37 @@ export function createGameAudio() {
     switch (sound) {
       case 'click': blip(650,.065,.12,'triangle',430); break;
       case 'select': notes([72,79],.058,.13); break;
+      case 'stage-reveal':
+        noise(bus,t,.16,950,.075*strength,'bandpass');
+        blip(180,.12,.12,'triangle',100);
+        blip(523,.28,.07,'sine',510,.025);
+        blip(784,.23,.055,'sine',765,.055);
+        break;
       case 'error': blip(245,.16,.16,'triangle',150); break;
       case 'start': notes([60,64,67,72],.070,.15); break;
       case 'finish': notes([72,76,79,84],.12,.15); break;
       case 'pickup': notes([81,86],.047,.13); break;
       case 'dash':
-        noise(bus,t,.18,1800,.13*strength,'highpass');
+        noise(bus,t,.26,1500,.18*strength,'highpass');
+        noise(bus,t,.17,650,.13*strength,'lowpass');
         blip(190,.19,.14,'triangle',620);
+        break;
+      case 'chicken':
+        blip(520,.055,.13,'triangle',280);
+        blip(610,.065,.12,'triangle',310,.075);
+        blip(465,.09,.10,'triangle',240,.16);
+        noise(bus,t,.055,1100,.045*strength,'bandpass');
+        break;
+      case 'chicken-hit':
+        blip(980,.20,.14,'triangle',230);
+        blip(730,.13,.09,'sawtooth',300,.045);
+        noise(bus,t,.12,850,.12*strength,'bandpass');
+        break;
+      case 'thunder':
+        noise(bus,t,.72,560,.32*strength,'lowpass');
+        noise(bus,t,.15,2800,.15*strength,'highpass');
+        blip(78,.75,.26,'sine',28);
+        blip(1600,.17,.075,'sawtooth',180,.015);
         break;
       case 'hit':
         noise(bus,t,.12,780,.23*strength,'lowpass');
@@ -178,7 +221,11 @@ export function createGameAudio() {
         blip(116,.38,.28,'sine',36);
         blip(460,.14,.09,'triangle',165,.035);
         break;
-      case 'boost': notes([74,78,81],.053,.13); break;
+      case 'boost':
+        notes([74,78,81],.053,.13);
+        noise(bus,t,.25,2500,.10*strength,'highpass');
+        blip(240,.22,.07,'sawtooth',1350);
+        break;
       case 'shield': notes([76,83,88],.053,.12); break;
       case 'scan': blip(1280,.085,.115,'sine',1060); break;
       case 'checkout': notes([76,81,85],.072,.14); break;
@@ -189,6 +236,13 @@ export function createGameAudio() {
   document.addEventListener('visibilitychange', applyLevels);
   return {
     unlock, play,
+    speedRunning(active: boolean) {
+      if (active === runningFast) return;
+      runningFast = active;
+      nextRunBeat = 0;
+      runStep = 0;
+      if (active) scheduleRunning();
+    },
     musicMode(next: MusicMode) {
       if (mode === next) return;
       mode = next;

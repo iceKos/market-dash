@@ -1,3 +1,4 @@
+import { chickenSnapshot } from './chickens.ts';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createNakaPlatform, fileResultStore } from './naka-platform.ts';
 import { ARENAS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, stageId } from '../shared/game.ts';
 import { CHARACTERS } from '../shared/characters.ts';
-import { CHARACTER_PICK_MS, MATCH_STAGES, PARTY_JOIN_MS, STAGE_SPIN_MS } from '../shared/match-setup.ts';
+import { CHARACTER_PICK_MS, MATCH_STAGES, PARTY_JOIN_MS, STAGE_REVEAL_MS } from '../shared/match-setup.ts';
 import type { SetupSnapshot } from '../shared/match-setup.ts';
 import { HEADER, STATE, writeDriver, readInput, packCart } from '../shared/protocol.ts';
 import { powerPickup, powerStatus } from './powerups.ts';
@@ -63,7 +64,7 @@ function createRoom(capacity:number,practice=false,arena=ARENAS.supermarket) {
   let id:string;
   do{id=randomBytes(4).toString('hex').slice(0,6).toUpperCase();}while(rooms.has(id));
   const room:Room={id,capacity,arena,players:[],supplies:arena.stock.map(()=>0),drops:[],nextDrop:0,tick:0,
-    sales:[0,0,0],blasts:[],powerups:[],nextPowerAt:(practice?2:5)*TICK_RATE,nextPowerId:0,
+    sales:[0,0,0],blasts:[],thunder:[],chickens:[],powerups:[],nextPowerAt:(practice?2:3)*TICK_RATE,nextPowerId:0,
     phase:'lobby',startedAt:0,activity:Date.now(),practice};
   rooms.set(id,room);
   return room;
@@ -126,7 +127,7 @@ function advanceSetup(r: Room, now: number) {
       p.delivered = r.arena.goods.map(() => 0);
     }
     setup.phase = 'spinning';
-    setup.deadline = now + STAGE_SPIN_MS;
+    setup.deadline = now + STAGE_REVEAL_MS;
     announceSetup(r);
     return;
   }
@@ -279,13 +280,14 @@ function sync(ws:WebSocket,peer:Peer,r:Room,p:Player){
     peer.sent=true;peer.baseline=r.tick;peer.lastAck=p.seq;
   }
   const ui=JSON.stringify({type:'ui',players:r.players.map(q=>[q.seat,q.name,q.score,q.cart.reduce((a,b)=>a+b,0),q.forfeited,q===p ? 0 : packCart(q.cart)]),
+    powers:r.players.filter(q=>q.speedUntil>r.tick||q.powerShieldUntil>r.tick).map(q=>[q.seat,q.speedUntil,q.powerShieldUntil]),
     order:p.order,cart:p.cart,delivered:p.delivered,delivery:p.delivery,
     checkout:r.players.reduce((mask,q)=>{
       const lane=q.socket&&q.delivery?driverCheckoutLane(q,r.arena):-1;
       return lane<0?mask:mask|(1<<lane);
     },0),sales:r.sales,
     scans:r.players.filter(q=>q.socket&&q.delivery).map(q=>[q.seat,q.delivery]),
-    blasts:r.blasts,flashSale:r.flashSale,
+    blasts:r.blasts,thunder:r.thunder,chickens:r.chickens.map(chickenSnapshot),flashSale:r.flashSale,
     powerups:r.powerups.map(powerPickup),power:powerStatus(p),
     stock:r.supplies.reduce((mask,t,i)=>mask|(t<=r.tick?1<<i:0),0),drops:r.drops.map(d=>[d.id,Math.round(d.x*256),Math.round(d.z*256),d.type,d.owner])});
   if(ui!==peer.ui){peer.ui=ui;ws.send(ui);}

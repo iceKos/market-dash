@@ -1,0 +1,96 @@
+import { SCENE_TILT } from './art.ts';
+
+const tilt = SCENE_TILT;
+const noise = (seed: number) => { const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return n - Math.floor(n); };
+
+export function drawStormShade(ctx: CanvasRenderingContext2D, width: number, depth: number, age: number, reduced: boolean) {
+  const fade = Math.max(0, 1 - age / 1.5);
+  if (!fade) return;
+  ctx.save(); ctx.fillStyle = `rgba(27,19,61,${fade * (reduced ? .10 : .24)})`;
+  ctx.fillRect(-1, -6, width + 2, depth * tilt + 7); ctx.restore();
+}
+
+export function drawThunderStrike(ctx: CanvasRenderingContext2D, x: number, y: number, age: number, seed: number,
+  blocked: boolean, reduced: boolean) {
+  if (age < 0 || age > 1.8) return;
+  ctx.save(); ctx.translate(x, y); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const strikeFade = Math.max(0, 1 - age / (reduced ? .42 : .72));
+  if (strikeFade > 0) {
+    const height = Math.max(6, y + 4.5);
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      x: i === 9 ? 0 : (noise(seed + i * 3) - .5) * (i === 0 ? 2.5 : 1.05),
+      y: -height + (height - (blocked ? 1.65 : .55)) * i / 9,
+    }));
+    const bolt = () => {
+      ctx.beginPath();
+      points.forEach((p, i) => { if (!i) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+      for (const i of [2, 4, 6]) {
+        const p = points[i], side = i === 4 ? -1 : 1;
+        ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + side * .65, p.y + .35);
+        ctx.lineTo(p.x + side * .45, p.y + .70); ctx.lineTo(p.x + side * 1.25, p.y + 1.12);
+      }
+    };
+    ctx.globalAlpha = strikeFade * (reduced ? .55 : 1);
+    bolt(); ctx.strokeStyle = '#b692ff65'; ctx.lineWidth = .40; ctx.stroke();
+    bolt(); ctx.strokeStyle = blocked ? '#87edff' : '#ffc966'; ctx.lineWidth = .16; ctx.stroke();
+    bolt(); ctx.strokeStyle = '#fffce7'; ctx.lineWidth = .050; ctx.stroke();
+  }
+  const fade = Math.max(0, 1 - age / 1.25);
+  const radius = reduced ? 1 : .55 + Math.min(1, age * 2.4) * 1.45;
+  ctx.globalAlpha = fade;
+  const glow = ctx.createRadialGradient(0, -.45, .06, 0, -.45, blocked ? 1.35 : 2);
+  glow.addColorStop(0, blocked ? '#c4fbff86' : '#fff2ae8c'); glow.addColorStop(1, '#ffd15a00');
+  ctx.fillStyle = glow; ctx.fillRect(-2.1, -2.5, 4.2, 4.2);
+  ctx.beginPath(); ctx.ellipse(0, 0, radius, radius * tilt * .7, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = blocked ? '#b6fbff' : '#ffe4a0'; ctx.lineWidth = .045; ctx.stroke();
+  if (!reduced) for (let i = 0; i < 12; i++) {
+    const angle = i * Math.PI / 6 + seed;
+    const r = .35 + age * (1.25 + noise(i + seed));
+    const px = Math.cos(angle) * r, py = Math.sin(angle) * r * tilt - .25 - age * .4;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(angle) * .13, py - .13);
+    ctx.strokeStyle = blocked ? '#c4fbff' : '#ffe9ac'; ctx.lineWidth = .035; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Original procedural cartoon art: a chibi skull and bones, with animal details.
+// One held shock pose and a smooth fade avoid repeated bright strobing.
+export function drawShockSkeleton(ctx: CanvasRenderingContext2D, x: number, y: number, height: number,
+  character: number, age: number, reduced: boolean) {
+  if (age < 0 || age > .95) return;
+  ctx.save(); ctx.translate(x, y); ctx.scale(height / 1.87, height / 1.87);
+  ctx.globalAlpha = Math.min(1, age / .07) * Math.min(1, (.95 - age) / .24);
+  if (!reduced) ctx.rotate(Math.sin(age * 20) * .035 * (1 - age));
+  const bones = () => {
+    ctx.beginPath(); ctx.moveTo(0, -1.15); ctx.lineTo(0, -.48);
+    for (let i = 0; i < 4; i++) {
+      const by = -.98 + i * .13, spread = .24 - i * .025;
+      ctx.moveTo(-spread, by - .035); ctx.quadraticCurveTo(0, by + .12, spread, by - .035);
+    }
+    ctx.moveTo(-.10, -.50); ctx.lineTo(-.27, -.27); ctx.lineTo(-.32, -.04); ctx.lineTo(-.51, -.03);
+    ctx.moveTo(.10, -.50); ctx.lineTo(.27, -.27); ctx.lineTo(.32, -.04); ctx.lineTo(.51, -.03);
+    for (const side of [-1, 1]) {
+      ctx.moveTo(side * .17, -1.05); ctx.lineTo(side * .43, -.90); ctx.lineTo(side * .66, -1.18);
+      for (let i = 0; i < 3; i++) {
+        ctx.moveTo(side * .66, -1.18); ctx.lineTo(side * (.73 + i * .04), -1.30 + i * .09);
+      }
+    }
+  };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  bones(); ctx.strokeStyle = '#292139'; ctx.lineWidth = .15; ctx.stroke();
+  bones(); ctx.strokeStyle = '#fff7ce'; ctx.lineWidth = .065; ctx.stroke();
+  if (character === 5) {
+    for (const side of [-1, 1]) {
+      ctx.beginPath(); ctx.ellipse(side * .20, -1.83, .09, .25, side * .25, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff7ce'; ctx.strokeStyle = '#292139'; ctx.lineWidth = .04; ctx.fill(); ctx.stroke();
+    }
+  }
+  ctx.beginPath(); ctx.ellipse(0, -1.45, .38, .33, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff7ce'; ctx.strokeStyle = '#292139'; ctx.lineWidth = .045; ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#292139';
+  for (const side of [-1, 1]) { ctx.beginPath(); ctx.ellipse(side * .15, -1.47, .085, .10, side * -.2, 0, Math.PI * 2); ctx.fill(); }
+  ctx.beginPath(); ctx.moveTo(0, -1.38); ctx.lineTo(-.045, -1.30); ctx.lineTo(.045, -1.30); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-.17, -1.22); ctx.quadraticCurveTo(0, -1.14, .17, -1.22);
+  for (const tx of [-.10, 0, .10]) { ctx.moveTo(tx, -1.25); ctx.lineTo(tx, -1.16); }
+  ctx.lineWidth = .025; ctx.stroke(); ctx.restore();
+}

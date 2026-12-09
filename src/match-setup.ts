@@ -1,22 +1,27 @@
+import { STAGE_ART, artUrl } from './art.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS } from '../shared/game.ts';
-import { MATCH_STAGES, STAGE_SPIN_MS } from '../shared/match-setup.ts';
+import { MATCH_STAGES, STAGE_REVEAL_CUE_MS, STAGE_REVEAL_MS } from '../shared/match-setup.ts';
 import type { SetupPhase, SetupSnapshot } from '../shared/match-setup.ts';
 import type { StageId } from '../shared/game.ts';
 
 function stagePreview(stage: StageId) {
-  return import.meta.env.BASE_URL + 'art/stage-previews/' + stage + '.webp';
+  return artUrl(STAGE_ART[stage].preview);
 }
 
-export function createMatchSetup(root: HTMLElement, pick: (index: number) => void) {
+export function createMatchSetup(root: HTMLElement, pick: (index: number) => void, playReveal: () => void) {
   const title = root.querySelector<HTMLElement>('#setup-title')!;
   const selectedStage = root.querySelector<HTMLElement>('#setup-stage')!;
   const selectedPreview = root.querySelector<HTMLImageElement>('#setup-stage-preview')!;
   const stageName = root.querySelector<HTMLElement>('#setup-stage-name')!;
   const status = root.querySelector<HTMLElement>('#setup-status')!;
   const roster = root.querySelector<HTMLUListElement>('#setup-roster')!;
-  const spin = root.querySelector<HTMLElement>('#stage-spin')!;
-  const wheel = root.querySelector<HTMLElement>('#stage-wheel')!;
+  const reveal = root.querySelector<HTMLElement>('#stage-reveal')!;
+  const revealArt = reveal.querySelector<HTMLImageElement>('#stage-reveal-art')!;
+  const revealName = reveal.querySelector<HTMLElement>('#stage-reveal-name')!;
+  const revealPanel = reveal.querySelector<HTMLElement>('.stage-reveal-panel')!;
+  const revealLight = reveal.querySelector<HTMLElement>('.stage-reveal-light')!;
+  const revealCaption = reveal.querySelector<HTMLElement>('.stage-reveal-caption')!;
   const select = root.querySelector<HTMLElement>('#character-select')!;
   const grid = root.querySelector<HTMLElement>('#match-characters')!;
   const error = root.querySelector<HTMLElement>('#pick-error')!;
@@ -24,21 +29,66 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
   let snapshot: SetupSnapshot | undefined;
   let deadline = 0;
   let lastPhase: SetupPhase | undefined;
-  let animation: Animation | undefined;
-
-  MATCH_STAGES.forEach((stage, index) => {
-    const sector = document.createElement('div');
-    sector.className = 'wheel-sector';
-    sector.style.setProperty('--angle', (index * 120 + 60) + 'deg');
+  let animations: Animation[] = [];
+  let revealTimer: number | undefined;
+  // Warm the same images used in character select while the party assembles.
+  const previews = MATCH_STAGES.map(stage => {
     const image = new Image();
-    image.alt = '';
     image.src = stagePreview(stage);
-    const label = document.createElement('span');
-    label.className = 'wheel-label';
-    label.textContent = ARENAS[stage].name;
-    sector.append(image, label);
-    wheel.append(sector);
+    return image;
   });
+
+  function stopReveal() {
+    window.clearTimeout(revealTimer);
+    animations.forEach(animation => animation.cancel());
+    animations = [];
+  }
+
+  function openReveal(stage: StageId, remainingMs: number) {
+    stopReveal();
+    const elapsed = Math.max(0, STAGE_REVEAL_MS - remainingMs);
+    const duration = STAGE_REVEAL_MS;
+    const cue = STAGE_REVEAL_CUE_MS / duration;
+    const name = ARENAS[stage].name;
+    reveal.dataset.stage = stage;
+    revealArt.src = previews[MATCH_STAGES.indexOf(stage)].src;
+    revealName.textContent = name;
+    function showDestination(withSound: boolean) {
+      title.textContent = 'Next stop: ' + name;
+      if (withSound) playReveal();
+    }
+    if (reducedMotion.matches || elapsed >= STAGE_REVEAL_CUE_MS) {
+      showDestination(elapsed <= STAGE_REVEAL_CUE_MS + 150 && remainingMs > 0);
+    } else {
+      revealTimer = window.setTimeout(() => showDestination(true), STAGE_REVEAL_CUE_MS - elapsed);
+    }
+    if (reducedMotion.matches) return;
+
+    function animate(element: HTMLElement, keyframes: Keyframe[]) {
+      const animation = element.animate(keyframes, { duration, fill: 'both' });
+      animation.currentTime = elapsed;
+      animations.push(animation);
+    }
+    animate(revealPanel, [
+      { clipPath: 'inset(0 100% 0 0)', opacity: 1, offset: 0 },
+      { clipPath: 'inset(0 100% 0 0)', opacity: 1, offset: cue, easing: 'cubic-bezier(.2,.8,.3,1)' },
+      { clipPath: 'inset(0)', opacity: 1, offset: .29 },
+      { clipPath: 'inset(0)', opacity: 1, offset: .91 },
+      { clipPath: 'inset(0)', opacity: .46, offset: 1 },
+    ]);
+    animate(revealArt, [{ transform: 'scale(1)' }, { transform: 'scale(1.055)' }]);
+    animate(revealCaption, [
+      { opacity: 0, transform: 'translateY(12px)', offset: 0 },
+      { opacity: 0, transform: 'translateY(12px)', offset: .23, easing: 'ease-out' },
+      { opacity: 1, transform: 'translateY(0)', offset: .37 },
+      { opacity: 1, transform: 'translateY(0)', offset: 1 },
+    ]);
+    animate(revealLight, [
+      { opacity: 0, transform: 'rotate(-6deg)' },
+      { opacity: .36, transform: 'rotate(2deg)', offset: .5 },
+      { opacity: .16, transform: 'rotate(-2deg)' },
+    ]);
+  }
 
   const cards = CHARACTERS.map((character, index) => {
     const button = document.createElement('button');
@@ -79,7 +129,10 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       const waiting = next.phase === 'waiting';
       const selecting = next.phase === 'selecting';
       roster.hidden = !waiting;
-      spin.hidden = next.phase !== 'spinning';
+      const revealing = next.phase === 'spinning' && next.stage !== null;
+      reveal.hidden = !revealing;
+      root.classList.toggle('revealing-stage', revealing);
+      if (!revealing && lastPhase === 'spinning') stopReveal();
       select.hidden = !selecting;
       selectedStage.hidden = !selecting;
 
@@ -91,15 +144,11 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
           item.textContent = player.name + (player.online ? ' · Connected' : ' · Joining');
           return item;
         }));
-      } else if (!selecting && next.stage) {
-        title.textContent = 'Drawing a stage';
-        status.textContent = 'One stage for this match';
+      } else if (revealing && next.stage) {
         if (lastPhase !== 'spinning') {
-          const angle = 1800 - (MATCH_STAGES.indexOf(next.stage) * 120 + 60);
-          animation = wheel.animate([{transform:'rotate(0deg)'}, {transform:'rotate(' + angle + 'deg)'}], {
-            duration: STAGE_SPIN_MS, easing: 'cubic-bezier(.14,.72,.16,1)', fill: 'both',
-          });
-          animation.currentTime = reducedMotion.matches ? STAGE_SPIN_MS : Math.max(0, STAGE_SPIN_MS - next.remainingMs);
+          title.textContent = 'Selecting a map…';
+          status.textContent = '';
+          openReveal(next.stage, next.remainingMs);
         }
       } else if (selecting && next.stage) {
         title.textContent = 'Choose your character';
@@ -124,8 +173,9 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
     cancel(message: string) {
       snapshot = undefined;
       lastPhase = undefined;
-      animation?.cancel();
-      spin.hidden = select.hidden = roster.hidden = selectedStage.hidden = true;
+      stopReveal();
+      root.classList.remove('revealing-stage');
+      reveal.hidden = select.hidden = roster.hidden = selectedStage.hidden = true;
       title.textContent = 'Match cancelled';
       status.setAttribute('role','status');
       status.textContent = message;
@@ -135,7 +185,8 @@ export function createMatchSetup(root: HTMLElement, pick: (index: number) => voi
       root.hidden = true;
       lastPhase = undefined;
       snapshot = undefined;
-      animation?.cancel();
+      stopReveal();
+      root.classList.remove('revealing-stage');
     },
   };
 }

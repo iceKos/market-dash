@@ -64,9 +64,19 @@
       <p id="setup-status"></p>
     </header>
     <ul id="setup-roster" class="setup-roster" hidden></ul>
-    <div id="stage-spin" class="stage-spin" aria-hidden="true" hidden>
-      <div class="wheel-pointer"></div>
-      <div id="stage-wheel" class="stage-wheel"><span class="wheel-hub">🛒</span></div>
+    <div id="stage-reveal" class="stage-reveal" hidden>
+      <div class="stage-reveal-wait" aria-hidden="true">
+        <span class="stage-reveal-route">→</span>
+        <p>Selecting a map…</p>
+      </div>
+      <div class="stage-reveal-panel">
+        <img id="stage-reveal-art" alt="" decoding="async">
+        <div class="stage-reveal-light" aria-hidden="true"></div>
+        <div class="stage-reveal-caption" aria-hidden="true">
+          <span>Next stop <span>→</span></span>
+          <p id="stage-reveal-name"></p>
+        </div>
+      </div>
     </div>
     <div id="character-select" hidden>
       <div id="match-characters" class="character-grid" role="group" aria-label="Characters"></div>

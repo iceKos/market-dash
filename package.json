@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build --base=./",
+    "build": "npm run check:art && tsc --noEmit && vite build --base=./",
+    "check:art": "node --experimental-strip-types scripts/check-art.ts",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
     "start": "node --experimental-strip-types server/index.ts"
   },
   "dependencies": {

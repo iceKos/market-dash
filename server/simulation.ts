@@ -1,10 +1,12 @@
+import { stepChickens } from './chickens.ts';
+import type { ChasingChicken } from './chickens.ts';
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { ARENAS, CHECKOUT_TICKS, FLASH_SALE_MULTIPLIER, FLASH_SALE_TICKS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, move, moveDriver, near } from '../shared/game.ts';
 import type { Arena, FlashSale } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK } from '../shared/protocol.ts';
 import { PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
-import type { Blast } from '../shared/powerups.ts';
+import type { Blast, ThunderStrike } from '../shared/powerups.ts';
 import { collectPower, expirePowerups, scatterCart, updatePowerSpawns } from './powerups.ts';
 import type { RoomPower } from './powerups.ts';
 import type { SetupPhase } from '../shared/match-setup.ts';
@@ -18,12 +20,12 @@ export type Player = Driver & {
   inputX:number; inputZ:number; lastInput:number; seq:number; wantDash:boolean; dashEnd:number; hit:boolean;
   impactEnd:number; impactDirection:number; landedEnd:number; knockbackEnd:number;
   speedUntil:number; powerShieldUntil:number; lastPowerId:number; lastPowerKind:PowerKind; powerBlocked:boolean;
-  score:number; orders:number; delivered:number[]; cart:number[]; order:number[]; delivery:number; forfeited:boolean;
+  score:number; orders:number; delivered:number[]; cart:number[]; order:number[]; delivery:number; forfeited:boolean; collectAfter:number;
 };
 export type Drop = {id:number;x:number;z:number;type:number;owner:number;land:number;lock:number;end:number};
 export type Room = {
   id:string; capacity:number; arena:Arena; players:Player[]; supplies:number[]; drops:Drop[]; nextDrop:number;
-  sales:number[]; blasts:Blast[]; powerups:RoomPower[]; nextPowerAt:number; nextPowerId:number;
+  sales:number[]; blasts:Blast[]; thunder:ThunderStrike[]; chickens:ChasingChicken[]; powerups:RoomPower[]; nextPowerAt:number; nextPowerId:number;
   tick:number; phase:'lobby'|'playing'|'finished'; startedAt:number; activity:number; practice:boolean;
   flashSale?:FlashSale;
   platform?:{sessionId:string;phase:SetupPhase;deadline:number};
@@ -33,7 +35,7 @@ export function newPlayer(seat:number,name:string,arena=ARENAS.supermarket):Play
     flags:0,dash:0,shield:0,expires:0,inputX:0,inputZ:0,lastInput:0,seq:0,wantDash:false,dashEnd:0,hit:false,
     impactEnd:0,impactDirection:0,landedEnd:0,knockbackEnd:0,
     speedUntil:0,powerShieldUntil:0,lastPowerId:0,lastPowerKind:PowerKind.Speed,powerBlocked:false,
-    score:0,orders:0,delivered:Array(arena.goods.length).fill(0),cart:Array(arena.goods.length).fill(0),order:[...arena.orders[0]],delivery:0,forfeited:false};
+    score:0,orders:0,delivered:Array(arena.goods.length).fill(0),cart:Array(arena.goods.length).fill(0),order:[...arena.orders[0]],delivery:0,forfeited:false,collectAfter:0};
 }
 function collect(p:Player,type:number,saleTypes:readonly number[]) {
   const needed = Math.max(0, p.order[type] - p.delivered[type]);
@@ -115,6 +117,7 @@ export function step(r: Room) {
   expirePowerups(r, active);
   updatePowerSpawns(r);
   for (const p of active) if (p.socket) collectPower(r, p);
+  stepChickens(r);
   for (const p of active) {
     p.flags=Number(Boolean(p.socket));
     if(r.tick<=p.knockbackEnd)p.flags|=KNOCKBACK;
@@ -122,6 +125,7 @@ export function step(r: Room) {
     if(r.tick<p.landedEnd)p.flags|=HIT_LANDED;
     if(r.tick<p.impactEnd)p.flags|=HIT_TAKEN | (p.impactDirection << HIT_DIRECTION_SHIFT);
     if(!p.socket)continue;
+    if(r.tick<p.collectAfter)continue;
     for(const [i,s] of r.arena.stock.entries()) if(r.supplies[i]<=r.tick && near(p.x,p.z,s,0.72) && collect(p,s.type,saleTypes))r.supplies[i]=r.tick+90;
     r.drops=r.drops.filter(d=>!(r.tick>=d.land&&(d.owner===p.seat||r.tick>=d.lock)&&near(p.x,p.z,d,0.72)&&collect(p,d.type,saleTypes)));
     const lane=driverCheckoutLane(p,r.arena);
