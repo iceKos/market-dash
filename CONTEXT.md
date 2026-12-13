@@ -1,13 +1,14 @@
 # Market Dash — บริบทสำหรับเปิดแชตใหม่
 
-อัปเดต 9 ธันวาคม 2026 (UTC) จากโค้ดและผลทดสอบบนเครื่อง
+อัปเดต 13 ธันวาคม 2026 (UTC) จากโค้ดและผลทดสอบบนเครื่อง
 
 **Market Dash** หรือ **รถเข็นตลาดแตก** เป็นเกมปาร์ตี้ 2.5D บนเว็บสำหรับ Naka Lite ผู้เล่น 2–6 คนเข็นรถเก็บของตาม Shopping List แล้วจอด Checkout เพื่อสแกนและทำคะแนน แข่งกัน 4 นาที มีห้องรหัสและโหมด **Play solo** สำหรับซ้อม ตัวเกมใช้ UI ภาษาอังกฤษและมีตัวละครสัตว์ให้เลือก 9 ตัว
 
 ## สถานะโปรเจกต์
 
-- อยู่ใน `games/shopping-cart-chaos` เป็น Git repo แยกจากโฟลเดอร์รวม รีโมตคือ [iceKos/market-dash](https://github.com/iceKos/market-dash) ตอนอัปเดต `main` และ `origin/main` ที่บันทึกในเครื่องอยู่ที่ `1ccff06` ซึ่งมีด่านเกาหลีและระบบโหวตแล้ว
-- งานต่อยอดหลายส่วนยังอยู่ใน working tree รวมภาพฉากเต็มขอบ ไอเท็ม Deep Freeze ภาพ Speed Boost ใหม่ วงและคนดูด่านเกาหลี และเสียงเดินกับ Checkout งานรอบนี้ยังไม่ได้ push หรือ deploy จากแชตนี้
+- อยู่ใน `games/shopping-cart-chaos` เป็น Git repo แยกจากโฟลเดอร์รวม รีโมตคือ [iceKos/market-dash](https://github.com/iceKos/market-dash) ทำงานบน `main` เวอร์ชัน 2.5D ต่อจาก `9169677` แยกงาน 3D ไว้ที่ `feature/market-dash-3d`
+- ฉาก 2.5D ใช้ [atmosphere.ts](src/atmosphere.ts) วาดแสงหน้าต่าง เงาโคมกับหิ่งห้อย กลีบซากุระ และไฟคอนเสิร์ต วงสีทองใต้สินค้าหมายถึงยังต้องเก็บตามใบรายการ ไฟหน้าร้านวิ่งเป็นแถวระหว่าง Flash Sale
+- [market-motion.ts](src/market-motion.ts) วาดเส้น Dash ของลอยเข้ารถ ประกาย แสงสแกน พลุกระดาษ และแต้มเพิ่มจากผลต่างคะแนนที่เซิร์ฟเวอร์ยืนยัน ปิดการเคลื่อนไหวเพิ่มเติมตาม `prefers-reduced-motion` ไม่มีการแก้กติกาหรือการชน
 - เกมเคยทดสอบผ่าน [Naka Lite](https://naka-lite-frontend.naka.bot/game/market-dash) และใช้เซิร์ฟเวอร์ [Render](https://market-dash-sqyd.onrender.com/) สำหรับงานขึ้นระบบ ให้ตรวจ commit ที่ deploy จริงและทดสอบจากปาร์ตี้แยกจากการทดสอบบนเครื่อง
 
 ## ด่านและการเล่น
@@ -58,14 +59,14 @@
 ```sh
 npm ci
 npm run build
-HOST=127.0.0.1 PORT=5190 npm start
+HOST=127.0.0.1 PORT=5193 npm start
 ```
 
-เซิร์ฟเวอร์ทดสอบรันที่ [127.0.0.1:5190](http://127.0.0.1:5190/) ตอนอัปเดตไฟล์ พอร์ตปกติเมื่อไม่ตั้ง `PORT` คือ 5182 ใช้ `/healthz` เช็กเซิร์ฟเวอร์และ `/ws` สำหรับ WebSocket
+เซิร์ฟเวอร์ทดสอบรันที่ [127.0.0.1:5193](http://127.0.0.1:5193/) ตอนอัปเดตไฟล์ พอร์ตปกติเมื่อไม่ตั้ง `PORT` คือ 5182 ใช้ `/healthz` เช็กเซิร์ฟเวอร์และ `/ws` สำหรับ WebSocket
 
 - ใช้ **Play solo** ตรวจฉากและ Flash Sale ใช้สองแท็บเข้าห้องรหัสเดียวกันเพื่อทดสอบ multiplayer แบบ standalone ระบบโหวตและจองตัวละครอยู่ในขั้นตอน Naka Lite
-- [พรีวิวบนเครื่อง](http://127.0.0.1:5190/effects.html) เลือกได้ทั้ง 4 ด่าน กด **Movement** เพื่อเช็กเสียงเดิน หรือ **Checkout sounds** เพื่อฟังเสียงสแกนและส่งของ มีพรีวิว Dash, โล่, Speed Boost, Chicken chase, Thunderstorm และ Deep Freeze แยกจากแมตช์จริง
-- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 40 รายการในรอบเสียงล่าสุด ทดสอบวงและผู้ชมใน Solo รวมถึงการเปลี่ยนสถานะ Checkout ในหน้า preview แล้ว
+- [พรีวิวบนเครื่อง](http://127.0.0.1:5193/effects.html) เลือกได้ทั้ง 4 ด่าน กด **Movement** เพื่อเช็กเสียงเดิน กด **Pickup** เพื่อดูของเข้ารถ และ **Checkout** เพื่อดูการส่งของพร้อมคะแนนจำลอง มีพรีวิว Dash, โล่, Speed Boost, Chicken chase, Thunderstorm และ Deep Freeze แยกจากแมตช์จริง
+- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 42 รายการในรอบฉาก 2.5D ทดสอบวงและผู้ชมใน Solo รวมถึงการเปลี่ยนสถานะ Checkout ในหน้า preview แล้ว
 - โหมดแพลตฟอร์มใช้ `PLATFORM=naka`, `NAKA_API_URL` และ `NAKA_SERVER_KEY` ฝั่ง server ผลที่รอส่งเก็บใน `DATA_DIR` โดยค่าเริ่มต้นในโหมดนี้คือ `/data`
 
 เอกสารเพิ่มเติมอยู่ใน [README](README.md), [CONCEPT](CONCEPT.md) และ [NETWORK](NETWORK.md)

@@ -138,6 +138,7 @@ function mode(next:typeof phase){
 }
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
+  view?.resetMotion();
   playerPowers.clear();
   ice=undefined;lastIceWave=0;
   neededGoods = [];
@@ -251,7 +252,11 @@ function updateUI(msg:UI){
     if(audioSnapshotReady){
       if(nextCargo>previousCargo) audio.play('pickup');
       if(msg.delivery&&!delivery) audio.play('scan');
-      if(checkoutFinished) audio.play('checkout');
+      if(checkoutFinished) {
+        audio.play('checkout');
+        const driver=predicted??current.get(seat);
+        if(driver)view?.award(ownScore[2]-lastScore,driver);
+      }
       for(const [id,x,z] of msg.blasts??[]){
         if(knownBlasts.has(id))continue;
         const own=predicted??current.get(seat);

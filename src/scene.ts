@@ -1,3 +1,5 @@
+import { atmosphere, skyline, stallLights } from './atmosphere.ts';
+import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } from './market-motion.ts';
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
 import { MATCH_MUSIC_BPM, SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
 import { drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
@@ -49,6 +51,7 @@ export function market(container: HTMLElement) {
   if (!context) throw new Error('Canvas 2D is unavailable');
   const ctx = context;
   container.append(canvas);
+  const receipt = document.querySelector<HTMLElement>('#hud .order');
   const hudOverlays = document.querySelectorAll('.brand, .clock, .order, .scores, #flash-sale, #power-status, #power-notice, #hint, #stick, #dash, #audio-settings');
 
   const mochi = loadAtlas(CHARACTER_ART[0].atlas);
@@ -96,6 +99,9 @@ export function market(container: HTMLElement) {
 
   const playerEffects = createPlayerEffects();
   let stockMask = 0;
+  let drawnStock = 0;
+  let drawnDrops: number[][] = [];
+  let reward: { x:number; y:number; amount:number; at:number } | undefined;
   let flashSale: FlashSale | undefined;
   let drops: number[][] = [];
   const dropFlights = new Map<number, { x: number; z: number; at: number }>();
@@ -114,7 +120,7 @@ export function market(container: HTMLElement) {
   let focusX = WIDTH / 2;
   let focusZ = DEPTH / 2;
   const drivers = COLORS.map(() => ({
-    heading: 0, cargo: 0, pickupAt: -Infinity, visible: false,
+    heading: 0, basket: basketMotion(), brakeAt: -Infinity, visible: false,
     x: 0, z: 0, stride: 0, walkWeight: 0,
     flags: 0, dashAt: -Infinity, impactAt: -Infinity, landedAt: -Infinity, impulse: 0,
   }));
@@ -321,23 +327,6 @@ export function market(container: HTMLElement) {
     ctx.textBaseline = 'middle';
     ctx.font = '900 .255px "Outfit Variable", system-ui';
     ctx.fillText((Math.ceil(remaining * 10 / TICK_RATE) / 10).toFixed(1), x, y);
-    ctx.restore();
-  }
-
-  function dashTrail(x: number, y: number, dx: number, dz: number) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(Math.atan2(dz * tilt, dx));
-    ctx.lineCap = 'round';
-    ctx.lineWidth = .065;
-    ctx.strokeStyle = '#fff7d7';
-    ctx.globalAlpha = .76;
-    for (let i = -1; i <= 1; i++) {
-      ctx.beginPath();
-      ctx.moveTo(-.66 - Math.abs(i) * .12, i * .15);
-      ctx.lineTo(-1.22 + Math.abs(i) * .10, i * .15);
-      ctx.stroke();
-    }
     ctx.restore();
   }
 
@@ -596,11 +585,25 @@ export function market(container: HTMLElement) {
   }
 
   return {
+    award(amount:number, driver:Driver) {
+      const lane = driverCheckoutLane(driver,arena);
+      const pad = arena.pads[lane] ?? driver;
+      reward = {x:pad.x+1.24, y:pad.z*tilt-1.17, amount, at:performance.now()/1000};
+    },
+    resetMotion() {
+      drawnStock = 0;
+      drawnDrops = [];
+      reward = undefined;
+      sales = undefined;
+      cheeredAt.fill(-Infinity);
+      playerEffects.reset();
+      for (const driver of drivers) driver.visible = false;
+    },
     setArena(next: Arena) {
       if (next.id === arena.id) return;
       arena = next;
       fixtureOpacity.clear();
-      playerEffects.reset();
+      this.resetMotion();
       flashSale = undefined;
       art = STAGE_ART[arena.id];
       let cached = stageCache.get(arena.id);
@@ -619,13 +622,10 @@ export function market(container: HTMLElement) {
       dropFlights.clear();
       powerups = [];
       checkoutMask = 0;
-      sales = undefined;
       scans.clear();
       blasts = [];
       thunder = []; chickens = []; chickenViews.clear();
       ice.clear(); iceWave = undefined;
-      cheeredAt.fill(-Infinity);
-      for (const driver of drivers) driver.visible = false;
     },
     preloadCharacter: characterAtlas,
     updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale, nextThunder: readonly ThunderStrike[] = [], nextChickens: readonly ChickenSnapshot[] = [], nextIce: readonly IceStatus[] = [], nextIceWave?: IceWave) {
@@ -670,6 +670,8 @@ export function market(container: HTMLElement) {
           z: own.z - Math.cos(own.heading) * ownArt.driverOffset + ownOffsetY / tilt, width: 1.02 },
         { ...cartPosition(own, arena), width: 1.2 },
       ] : [];
+      const reduced = reduceMotion.matches;
+      const sceneTime = reduced ? 0 : time;
       const night = arena.id === 'night-market';
       const japanese = arena.id === 'japanese-market';
       const seoul = arena.id === 'seoul-pop-market';
@@ -683,8 +685,9 @@ export function market(container: HTMLElement) {
       const zoom = wide ? Math.min(width / (festival ? WIDTH : 28.9), height / wideHeight) : height / 14.4;
       const targetX = wide ? WIDTH / 2 : own?.x ?? WIDTH / 2;
       const targetZ = wide ? (seoul ? 7.45 : festival ? 8.65 : 9.8) : Math.max(3, Math.min(17, (own?.z ?? 11) - 1.3));
-      focusX += (targetX - focusX) * .1;
-      focusZ += (targetZ - focusZ) * .1;
+      const follow = reduced ? 1 : 1 - Math.exp(-7 * frameSeconds);
+      focusX += (targetX - focusX) * follow;
+      focusZ += (targetZ - focusZ) * follow;
 
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       ctx.fillStyle = art.backdrop?.underlay ?? '#d9eddb';
@@ -693,6 +696,7 @@ export function market(container: HTMLElement) {
       ctx.scale(zoom, zoom);
 
       if (art.backdrop) marketBackdrop(backdrop, art.backdrop.split, zoom);
+      if (festival && backdrop?.naturalWidth) skyline(ctx,arena.id,sceneTime);
       if (night) nightFloor();
       else if (japanese) japaneseFloor(time);
       else if (seoul) seoulFloor(time, tick, salePulse);
@@ -740,6 +744,7 @@ export function market(container: HTMLElement) {
 
       // A continuous storefront frames the map above the produce and dairy sections.
       storefrontWall();
+      skyline(ctx,arena.id,sceneTime);
       // Wall decorations sit above the playable floor.
       for (const x of [3.45, 9.70, 18.30, 24.55]) {
         sprite(decorations, 0, x, -.14, .72);
@@ -761,6 +766,7 @@ export function market(container: HTMLElement) {
 
       }
 
+      atmosphere(ctx,arena,sceneTime);
       arena.pads.forEach((pad, index) => {
         const { x, z } = pad;
         const occupied = own && driverCheckoutLane(own,arena) === index;
@@ -771,6 +777,15 @@ export function market(container: HTMLElement) {
         ground(festival ? '#6e405c' : '#43836a', x, z + .12, 3.23, 2.21, .24);
         ground(festival ? '#ffe2a0' : '#fffef1', x, z, PAD_W, PAD_D, .23);
         ground(occupied || scanning ? '#b6ef9d' : art.pad, x, z, 3.01, 1.97, .18);
+        if (scanning && !reduced) {
+          for (const [id,start] of scans) {
+            const driver = states.get(id);
+            if (driver && driverCheckoutLane(driver,arena)===index) {
+              scanSweep(ctx,x,z*tilt,Math.max(0,Math.min(1,(tick-start)/CHECKOUT_TICKS)));
+              break;
+            }
+          }
+        }
         ctx.fillStyle = '#134f37';
         ctx.font = '900 .29px "Outfit Variable", system-ui';
         ctx.textAlign = 'center';
@@ -786,6 +801,7 @@ export function market(container: HTMLElement) {
         drawBlast(x,z,age);
         drawList.push({ depth: z, draw: () => impactBurst(x,z * tilt - .25,age,'#fff0a1') });
       }
+      const orderBox = wide && neededGoods ? receipt?.getBoundingClientRect() : undefined;
       // Keep the width aligned with each physical fixture and tune its height
       // to the shape of the artwork in the same camera projection.
       arena.shelves.forEach((s, i) => {
@@ -821,17 +837,27 @@ export function market(container: HTMLElement) {
             const side = i % 2 === 0 ? -1 : 1;
             sprite(stageAtlases.decor, 4, s.x + side * s.w * .47, base, .81, undefined, side > 0);
           }
-          const signX = s.x + (seoul ? s.w * .14 : 0);
+          stallLights(ctx,arena.id,i,s.x,base,s.w,tall,sceneTime,reduced,onSale);
+          let signX = s.x + (seoul ? s.w * .14 : 0);
           const signY = base - tall + signInset;
+          const signSize = onSale ? .34 : seoul ? .36 : .28;
+          const title = s.label + (onSale ? ' ×2' : '');
+          if (orderBox && i===0 && height/2+(signY-focusZ*tilt-signSize)*zoom < orderBox.bottom+10) {
+            // Nudge the upper-left sign along its awning when the receipt overlaps.
+            ctx.font = `bold ${signSize}px "Outfit Variable", system-ui`;
+            const half = (ctx.measureText(title).width+.37)/2;
+            const clear = focusX+(orderBox.right+8-width/2)/zoom+half;
+            signX = Math.max(signX, Math.min(clear,s.x+s.w/2-half));
+          }
           if (onSale) {
             ctx.save();
             if (salePulse > 0) {
               ctx.shadowColor = `rgba(255, 194, 248, ${salePulse})`;
               ctx.shadowBlur = zoom * pixelRatio * (.08 + salePulse * .28);
             }
-            label(s.label + ' ×2', seoul ? '#7e287d' : '#883b21', signX, signY, .34);
+            label(title, seoul ? '#7e287d' : '#883b21', signX, signY, signSize);
             ctx.restore();
-          } else label(s.label, signColor, signX, signY, seoul ? .36 : .28);
+          } else label(title, signColor, signX, signY, signSize);
         });
       });
       if (night) nightScenery();
@@ -864,7 +890,9 @@ export function market(container: HTMLElement) {
         const { x, z, w, d } = fixture;
         const edge = z + d / 2;
         shadow(x, z, w+.24, d+.18);
-        queueFixture(fixture, 1.85 + cashierLift, () => {
+        // The cashier stands off-center. A cart in the pad only overlaps
+        // the very tip of the hat, so keep the celebration visible there.
+        queueFixture(fixture, 1.27 + cashierLift, () => {
           const busy = Boolean(checkoutMask & (1 << i));
           const cheering = time - cheeredAt[i] < 1.4;
           const cycle = (time + i * 1.27) % 6.4;
@@ -909,7 +937,13 @@ export function market(container: HTMLElement) {
         ctx.ellipse(x, z * tilt, size * .55, size * .55 * tilt, 0, 0, Math.PI * 2);
         ctx.fillStyle = art.pickup.fill; ctx.fill();
         ctx.strokeStyle = art.pickup.stroke; ctx.lineWidth = .035; ctx.stroke();
-        const bob = reduceMotion.matches ? 0 : .045 * Math.sin(time * 4 + phase);
+        const wanted = neededGoods?.includes(type);
+        if (wanted) {
+          ctx.beginPath();
+          ctx.ellipse(x,z*tilt,size*.625,size*.625*tilt,0,0,Math.PI*2);
+          ctx.strokeStyle = '#ffd34c'; ctx.lineWidth = .048; ctx.stroke();
+        }
+        const bob = reduced ? 0 : (wanted ? .072 : .036) * Math.sin(time * 4 + phase);
         drawList.push({ depth: z, draw: () => goods(type, x, z * tilt - .10 - bob, size) });
       }
       arena.stock.forEach((item, i) => {
@@ -990,6 +1024,14 @@ export function market(container: HTMLElement) {
         } });
       }
 
+      // Match new cargo to goods removed since the last painted frame.
+      const removed = drawnStock & ~stockMask;
+      const sources = removed ? arena.stock.filter((_,i)=>removed & (1<<i)) : [];
+      if (drawnDrops!==drops) for (const [id,x,z,type] of drawnDrops) {
+        if (!dropFlights.has(id)) sources.push({type,x:x/256,z:z/256});
+      }
+      drawnStock = stockMask;
+      drawnDrops = drops;
       drivers.forEach((player, i) => {
         const state = states.get(i);
         if (!state || !playersVisible.has(i)) {
@@ -1004,6 +1046,8 @@ export function market(container: HTMLElement) {
           player.stride = 0;
           player.walkWeight = 0;
           player.flags = 0;
+          player.basket.reset();
+          player.brakeAt = -Infinity;
           player.dashAt = player.impactAt = player.landedAt = -Infinity;
         }
         player.x = x;
@@ -1027,6 +1071,7 @@ export function market(container: HTMLElement) {
           player.impactAt = time;
           player.impulse = direction;
         }
+        if ((player.flags & DASHING) && !(state.flags & DASHING)) player.brakeAt = time;
         player.flags = state.flags;
 
         const dashing = Boolean(state.flags & DASHING);
@@ -1047,20 +1092,24 @@ export function market(container: HTMLElement) {
         const { x: cartX, z: cartZ } = cartPosition({ x, z, heading: player.heading }, arena);
         const impactX = Math.sin(recoilAngle) * recoil;
         const impactZ = Math.cos(recoilAngle) * recoil;
-        const lean = (dashing ? dx * .20 : 0) + recoil * Math.sin(recoilAngle) * .38;
-        const compression = (dashing ? .04 : 0) + Math.max(0, recoil) * .12;
+        const brake = Math.min(1,(time-player.brakeAt)/.32);
+        const settle = reduced || knockedBack ? 0 : Math.sin(brake*Math.PI*2)*(1-brake);
+        const lean = (dashing ? dx*.2 : 0) + recoil*Math.sin(recoilAngle)*.38 +
+          (reduced ? 0 : settle*dx*.12+wave*player.walkWeight*.026);
+        const compression = (dashing ? .04 : 0) + Math.max(0,recoil)*.12 + settle*.103;
         const bodyHeight = characterArt.height * (1 - compression);
         const bodyX = turtleX + impactX * .29 + offsetX * (mirror ? -1 : 1);
         const hop = knockedBack && !reduceMotion.matches ? Math.sin(Math.PI * impact) * .24 : 0;
         const bob = dashing || reduceMotion.matches ? 0 : Math.abs(wave) * player.walkWeight * .03;
         const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob - hop + offsetY;
         const basketX = cartX + impactX * .19;
-        const basketY = cartZ * tilt + impactZ * .10 - hop * .55;
         const items = cart.get(i) ?? emptyCart;
         const count = items.length;
-        if (count > player.cargo) player.pickupAt = time;
-        player.cargo = count;
-        const pickup = Math.max(0, 1 - (time - player.pickupAt) * 3);
+        player.basket.update(items,sources,x,z,time);
+        const age = player.basket.landing(time);
+        const pocket = reduced || age<0 || age>.26 ? 0 : Math.sin(age/.26*2*Math.PI)*(1-age/.26);
+        const basketY = cartZ*tilt+impactZ*.10-hop*.55+pocket*.069;
+        const basketTilt = lean*.36-dx*settle*.12;
         shadow(turtleX, turtleZ - .05, 1.04, .72, .25);
         shadow(cartX, cartZ, 1.22, 1.02);
         const iceStatus = ice.get(i);
@@ -1069,7 +1118,8 @@ export function market(container: HTMLElement) {
         const boosted = Boolean(power && power[0] > tick && !chilled);
         const shielded = Boolean(power && power[1] > tick);
         playerEffects.update(i, turtleX, turtleZ, player.heading, moving, dashing, boosted, shielded, time, reduceMotion.matches);
-        if (dashing) dashTrail(turtleX, turtleZ * tilt, dx, dz);
+        if (dashing && !reduced) drawList.push({depth:Math.min(turtleZ,cartZ)-.02,draw:()=>
+          sprint(ctx,turtleX,turtleZ*tilt,dx,dz,time-player.dashAt)});
         if (boosted) drawList.push({ depth: Math.min(turtleZ, cartZ) - .005, draw: () =>
           playerEffects.speed(ctx, i, bodyX, bodyY, time, moving, reduceMotion.matches) });
         const domeX = x + dx * .08, domeY = (z + dz * .08) * tilt;
@@ -1098,7 +1148,7 @@ export function market(container: HTMLElement) {
           const sheet = atlas.frames[view]?.h > 0 ? atlas : mochi;
           const planted = sheet.frames[view];
           if (!planted || planted.h <= 0) return;
-          const bodyWidth = bodyHeight * planted.w / planted.h;
+          const bodyWidth = bodyHeight * planted.w / planted.h * (1+settle*.17);
           ctx.save();
           if (electrocuted) ctx.globalAlpha = .12;
           if (poseWeight < .99) {
@@ -1124,14 +1174,23 @@ export function market(container: HTMLElement) {
           drawList.push({ depth: Math.max(turtleZ, cartZ) + .05, draw: () =>
             drawIceCoat(ctx, bodyX, bodyY, bodyHeight, frozen, age, left, reduceMotion.matches) });
         }
-        drawList.push({ depth: cartZ, draw: () => {
-          sprite(carts, view, basketX, basketY, CART_ART.height, CART_ART.widths[view], mirror, lean * .36);
-          items.forEach((type, index) => {
-            const offset = (index - (count - 1) / 2) * .18;
-            const tier = count > 2 && index % 2 ? .09 : 0;
-            goods(type, basketX + dx * .14 + offset, basketY - .45 - tier - pickup * .22 - Math.max(0, recoil) * .13, count === 1 ? .53 : .36);
-          });
-        } });
+        drawList.push({ depth: cartZ, draw: () =>
+          sprite(carts,view,basketX,basketY,CART_ART.height,CART_ART.widths[view],mirror,basketTilt) });
+        items.forEach((type,index)=>{
+          const offset = (index-(count-1)/2)*.18;
+          const tier = count>2 && index%2 ? .09 : 0;
+          const px = basketX + dx*.14 + offset;
+          const py = basketY-.45-tier-Math.max(0,recoil)*.13+offset*basketTilt;
+          const size = count===1 ? .53 : .36;
+          const flight = !reduced && player.basket.position(index,px,py,size,time,dz<-.5);
+          if (flight) {
+            const depth = flight.t<.76 ? Math.max(turtleZ,cartZ)+.01 : cartZ;
+            drawList.push({depth,draw:()=>goods(type,flight.x,flight.y,flight.size)});
+          } else drawList.push({depth:cartZ,draw:()=>goods(type,px,py,size)});
+        });
+        if (!reduced && age>=0 && age<.39) drawList.push({
+          depth:Math.max(turtleZ,cartZ)+.012, draw:()=>pickupStars(ctx,basketX,basketY-.47,age),
+        });
         if (impact < 1 || contact < 1) {
           drawList.push({ depth: Math.max(turtleZ, cartZ) + .01, draw: () => {
             impactBurst(bodyX, bodyY - 1.18, impact, '#ffd263');
@@ -1181,6 +1240,12 @@ export function market(container: HTMLElement) {
           });
           ctx.restore();
         }
+      }
+      if (!reduced) arena.pads.forEach(({x,z},lane) =>
+        checkoutParty(ctx,x,z*tilt+.53,time-cheeredAt[lane]));
+      if (reward) {
+        if (time-reward.at>=1.14) reward = undefined;
+        else points(ctx,reward.x,reward.y,reward.amount,time-reward.at,reduced);
       }
       if (debugArt) {
         for (const fixture of arena.obstacles) {

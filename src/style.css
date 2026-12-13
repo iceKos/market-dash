@@ -465,3 +465,15 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
 @media (max-width: 640px) {
   #flash-sale { top: auto; bottom: max(160px, calc(env(safe-area-inset-bottom) + 150px)) }
 }
+
+/* Leave the upper pickup lane visible below the receipt in the wide arena. */
+@media (min-width: 641px) and (min-aspect-ratio: 28/25) {
+  .order {
+    top: calc(var(--edge) + clamp(41px, 4.6vw, 65px));
+    width: clamp(195px, 16vw, 275px);
+    padding: clamp(6px, .6vw, 10px);
+  }
+  .order h2 { font-size: clamp(16px, 1.3vw, 21px) }
+  .order li { font-size: clamp(13px, 1.07vw, 18px); gap: 4px; padding: 2px 4px }
+  .order-icon { font-size: 1.14em }
+}
