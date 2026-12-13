@@ -98,6 +98,7 @@ function activate(kind: string) {
     iceWave = undefined;
     chickenDemo = undefined;
     player.x=12; player.z=15.3;
+    view.thunderImpact();
     audio.play('thunder'); thunderHoldUntil = now + 1.8;
     for (let seat = 1; seat <= 5; seat++) {
       const [x, z] = [[9.8, 6], [18.1, 6], [4.5, 17], [19, 15.5], [14, 7.2]][seat - 1];

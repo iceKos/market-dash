@@ -1,3 +1,4 @@
+import { thunderClap } from './thunder-audio.ts';
 import { createBand, tracks, pitch, SEOUL_BPM } from './soundtrack.ts';
 import { TICK_RATE, type StageId } from '../shared/game.ts';
 import { BOMB_WARNING_SECONDS, WALK_SPEED, type PowerPickup } from '../shared/powerups.ts';
@@ -61,6 +62,8 @@ export function createGameAudio() {
   let effects: GainNode | undefined;
   let master: GainNode | undefined;
   let noiseBuffer: AudioBuffer | undefined;
+  let stormBuffer: AudioBuffer | undefined;
+  let lastThunder = -Infinity;
   let mode: MusicMode = 'lobby';
   let stage: StageId = 'supermarket';
   let band: ReturnType<typeof createBand> | undefined;
@@ -211,12 +214,15 @@ export function createGameAudio() {
       tone(bus,t+offset,from,duration,gain*strength,wave,to);
     const notes = (pitches: number[], gap: number, gain: number) =>
       pitches.forEach((note,i) => blip(pitch(note),.19,gain,'triangle',pitch(note),i*gap));
+    // One clap for simultaneous strikes, regardless of the number of targets.
+    if (sound==='thunder' && t-lastThunder<.22) return;
     // Briefly make room in the mix for an impact. Keep the player's slider intact.
     if (backing && strength>.45 && ['thunder','freeze','spill','chicken-hit','block','checkout'].includes(sound)) {
       const level = backing.gain;
       level.cancelScheduledValues(t);
-      level.setTargetAtTime(.48,t,.022);
-      level.setTargetAtTime(1,t+.19,.14);
+      const storm = sound==='thunder';
+      level.setTargetAtTime(storm ? .21 : .48,t,storm ? .01 : .022);
+      level.setTargetAtTime(1,t+(storm ? .42 : .19),storm ? .26 : .14);
     }
     switch (sound) {
       case 'fuse':
@@ -258,14 +264,18 @@ export function createGameAudio() {
         blip(730,.13,.09,'sawtooth',300,.045);
         noise(bus,t,.12,850,.12*strength,'bandpass');
         break;
-      case 'thunder':
-        noise(bus,t,.72,560,.32*strength,'lowpass');
-        noise(bus,t,.15,2800,.15*strength,'highpass');
-        noise(bus,t+.14,.83,290,.35*strength,'lowpass');
-        blip(105,.67,.14,'triangle',42,.17);
-        blip(78,.75,.26,'sine',28);
-        blip(1600,.17,.075,'sawtooth',180,.015);
+      case 'thunder': {
+        lastThunder = t;
+        stormBuffer ??= thunderClap(context);
+        const strike = context.createBufferSource();
+        const volume = context.createGain();
+        strike.buffer = stormBuffer;
+        volume.gain.value = strength;
+        strike.connect(volume).connect(bus);
+        strike.start(t);
+        blip(118,.53,.32,'sine',36,.016);
         break;
+      }
       case 'freeze':
         noise(bus,t,.52,2100,.21*strength,'bandpass');
         blip(240,.38,.21,'sine',74);

@@ -4,6 +4,17 @@ import { SCENE_TILT } from './art.ts';
 const tilt = SCENE_TILT;
 const noise = (seed: number) => { const n = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return n - Math.floor(n); };
 
+// Animate in screen pixels. The brief push-in keeps the painted edges
+// outside the viewport at the largest displacement, even on a narrow phone.
+export function stormKick(age:number, width:number, height:number, reduced:boolean) {
+  if (reduced || age<0 || age>=.64) return;
+  const short = Math.min(width,height);
+  const strength = Math.min(17,short*.019)*(1-age/.64)**2;
+  const x = strength*(.68*Math.sin(83*age)+.32*Math.sin(151*age));
+  const y = strength*(.75*Math.cos(101*age)+.25*Math.cos(163*age));
+  return {x,y,scale:1+2.1*strength/short};
+}
+
 export function drawStormShade(ctx: CanvasRenderingContext2D, width: number, depth: number, age: number, reduced: boolean) {
   const fade = Math.max(0, 1 - age / 1.5);
   if (!fade) return;

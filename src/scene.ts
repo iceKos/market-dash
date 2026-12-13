@@ -4,7 +4,7 @@ import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } f
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
 import { SEOUL_BPM } from './soundtrack.ts';
 import { SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
-import { drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
+import { stormKick, drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
 import { drawIceCoat, drawIceWave } from './ice-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
@@ -113,6 +113,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
   let scans = new Map<number, number>();
   let blasts: readonly Blast[] = [];
   let thunder: readonly ThunderStrike[] = [];
+  let kickAt = -Infinity;
   let ice = new Map<number, IceStatus>();
   let iceWave: IceWave | undefined;
   let chickens: readonly ChickenSnapshot[] = [];
@@ -592,7 +593,12 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       const pad = arena.pads[lane] ?? driver;
       reward = {x:pad.x+1.24, y:pad.z*tilt-1.17, amount, at:performance.now()/1000};
     },
+    thunderImpact() {
+      // Start once with the sound cue. Network stalls must not freeze the camera.
+      if (!reduceMotion.matches) kickAt = performance.now()/1000;
+    },
     resetMotion() {
+      kickAt = -Infinity;
       drawnStock = 0;
       drawnDrops = [];
       reward = undefined;
@@ -694,7 +700,10 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       ctx.fillStyle = art.backdrop?.underlay ?? '#d9eddb';
       ctx.fillRect(0, 0, width, height);
-      ctx.translate(width / 2 - focusX * zoom, height / 2 - focusZ * tilt * zoom);
+      const kick = stormKick(time-kickAt,width,height,reduced);
+      ctx.translate(width/2+(kick?.x ?? 0),height/2+(kick?.y ?? 0));
+      if (kick) ctx.scale(kick.scale,kick.scale);
+      ctx.translate(-focusX*zoom,-focusZ*tilt*zoom);
       ctx.scale(zoom, zoom);
 
       if (art.backdrop) marketBackdrop(backdrop, art.backdrop.split, zoom);

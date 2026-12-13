@@ -349,6 +349,7 @@ function updateUI(msg:UI){
   for (const strike of msg.thunder ?? []) {
     if (knownThunder.has(strike.id)) continue;
     if (audioSnapshotReady && phase === 'playing') {
+      view?.thunderImpact();
       audio.play('thunder');
       const hit = strike.targets.find(target => target[0] === seat);
       powerNotice = strike.caster === seat ? (strike.targets.length ? '⛈ Thunderstorm! Rival carts struck!' : '⛈ Thunderstorm! No rivals in solo.')

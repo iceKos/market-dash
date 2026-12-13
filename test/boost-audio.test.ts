@@ -21,7 +21,7 @@ test('walking and boost audio follow movement and respect effects volume, mute a
     createPeriodicWave() { return {}; }
     createDelay = node; createStereoPanner = node;
     createBufferSource = node; createBiquadFilter = node;
-    createBuffer() { return { getChannelData: () => new Float32Array(480) }; }
+    createBuffer(_channels:number, length:number) { return { getChannelData: () => new Float32Array(length) }; }
   }
   const document = Object.assign(new EventTarget(), { hidden: false });
   try {
@@ -72,7 +72,16 @@ test('walking and boost audio follow movement and respect effects volume, mute a
     fuse(1,.3);
     assert.equal(starts,beforeFuse+4);
 
+    const beforeStorm = starts;
+    audio.play('thunder');
+    assert.ok(starts > beforeStorm);
+    const firstClap = starts;
+    audio.play('thunder');
+    assert.equal(starts, firstClap, 'simultaneous strikes share a clap');
+    FakeContext.instance.currentTime += .5;
     audio.setPreferences({music:.5,effects:0,muted:false});
+    audio.play('thunder');
+    assert.equal(starts, firstClap, 'effects volume still mutes thunder');
     for(const arena of Object.values(ARENAS)) {
       const beforeMusic=starts;
       audio.musicMode('playing',arena.id);
