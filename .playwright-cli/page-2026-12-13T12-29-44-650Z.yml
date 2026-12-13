@@ -1,0 +1,9 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - heading "Red panda" [level=1] [ref=e4]
+  - strong [ref=e6]:
+    - generic [ref=e7]: "01"
+    - text: Current
+  - strong [ref=e12]:
+    - generic [ref=e13]: "02"
+    - text: Soft plush

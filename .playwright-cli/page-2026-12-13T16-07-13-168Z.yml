@@ -1,0 +1,28 @@
+- generic [active] [ref=e1]:
+  - main [ref=e2]
+  - complementary "Effects preview" [ref=e4]:
+    - strong [ref=e5]: Effects preview
+    - generic [ref=e6]: Visual sandbox · no match or score
+    - generic [ref=e7]:
+      - text: Stage
+      - combobox "Stage" [ref=e8]:
+        - option "Supermarket" [selected]
+        - option "Night Market"
+        - option "Japanese Market"
+        - option "Seoul Pop Market"
+    - button "Dash dust" [ref=e9] [cursor=pointer]
+    - button "Speed Boost" [ref=e10] [cursor=pointer]
+    - button "Glass shield" [ref=e11] [cursor=pointer]
+    - button "Spill bomb" [ref=e12] [cursor=pointer]
+    - button "Deep Freeze" [ref=e13] [cursor=pointer]
+    - button "Pickup" [ref=e14] [cursor=pointer]
+    - button "Checkout" [ref=e15] [cursor=pointer]
+    - button "Chicken chase" [ref=e16] [cursor=pointer]
+    - button "Thunderstorm · all rivals" [ref=e17] [cursor=pointer]
+    - button "Dash + Boost + Shield" [ref=e18] [cursor=pointer]
+    - button "Play music" [ref=e19] [cursor=pointer]
+    - 'button "Movement: on" [pressed] [ref=e20] [cursor=pointer]'
+    - button "Clear" [ref=e21] [cursor=pointer]
+    - status [ref=e22]: Choose an effect
+    - link "Back to game" [ref=e23] [cursor=pointer]:
+      - /url: ./

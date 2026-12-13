@@ -1,0 +1,95 @@
+- generic [active] [ref=e1]:
+  - main:
+    - generic:
+      - img "Market Dash"
+    - generic [ref=e4]:
+      - generic [ref=e6]:
+        - heading "Market Dash" [level=1] [ref=e7]: MarketDash
+        - paragraph [ref=e8]: Fill your cart and race to checkout!
+      - generic [ref=e10]:
+        - heading "Play with friends" [level=2] [ref=e11]
+        - generic [ref=e12]: Player name
+        - textbox "Player name" [ref=e13]:
+          - /placeholder: e.g. Speedy Shopper
+        - button "Create room" [ref=e14] [cursor=pointer]
+        - generic [ref=e15]:
+          - generic [ref=e16]:
+            - generic [ref=e17]: Room code
+            - textbox "Room code" [ref=e18]
+          - button "Join room" [ref=e19] [cursor=pointer]
+        - group "Stage for new games" [ref=e20]:
+          - generic [ref=e22]:
+            - generic [ref=e23] [cursor=pointer]:
+              - radio "Supermarket" [checked] [ref=e24]
+              - generic [aria-hidden] [ref=e25]: ☀
+              - strong [ref=e26]: Supermarket
+            - generic [ref=e27] [cursor=pointer]:
+              - radio "Night Market" [ref=e28]
+              - generic [aria-hidden] [ref=e29]: ☾
+              - strong [ref=e30]: Night Market
+            - generic [ref=e31] [cursor=pointer]:
+              - radio "Japanese Market" [ref=e32]
+              - generic [aria-hidden] [ref=e33]: 🌸
+              - strong [ref=e34]: Japanese Market
+            - generic [ref=e35] [cursor=pointer]:
+              - radio "Seoul Pop Market" [ref=e36]
+              - generic [aria-hidden] [ref=e37]: ♫
+              - strong [ref=e38]: Seoul Pop Market
+        - group "Practice character" [ref=e39]:
+          - generic [ref=e41]:
+            - generic [ref=e42] [cursor=pointer]:
+              - radio "Turtle" [checked] [ref=e43]
+              - generic [ref=e44]: Turtle
+              - generic [aria-hidden] [ref=e45]: ✓
+            - generic [ref=e46] [cursor=pointer]:
+              - radio "Red panda" [ref=e47]
+              - generic [ref=e48]: Red panda
+            - generic [ref=e49] [cursor=pointer]:
+              - radio "Raccoon" [ref=e50]
+              - generic [ref=e51]: Raccoon
+            - generic [ref=e52] [cursor=pointer]:
+              - radio "Penguin" [ref=e53]
+              - generic [ref=e54]: Penguin
+            - generic [ref=e55] [cursor=pointer]:
+              - radio "Duckling" [ref=e56]
+              - generic [ref=e57]: Duckling
+            - generic [ref=e58] [cursor=pointer]:
+              - radio "Bunny" [ref=e59]
+              - generic [ref=e60]: Bunny
+            - generic [ref=e61] [cursor=pointer]:
+              - radio "Shih Tzu" [ref=e62]
+              - generic [ref=e63]: Shih Tzu
+            - generic [ref=e64] [cursor=pointer]:
+              - radio "Cat" [ref=e65]
+              - generic [ref=e66]: Cat
+            - generic [ref=e67] [cursor=pointer]:
+              - radio "Capybara" [ref=e68]
+              - generic [ref=e69]: Capybara
+          - button "Play solo" [ref=e70] [cursor=pointer]
+    - group [ref=e71]:
+      - generic "Sound settings" [ref=e72] [cursor=pointer]:
+        - generic [aria-hidden] [ref=e73]: ♫
+        - text: Audio
+  - region "Sprite art review" [ref=e74]:
+    - heading "Sprite art review" [level=1] [ref=e75]
+    - paragraph [ref=e76]: Foot anchors · cart alignment · 8 directions · 5 poses per character
+    - generic [ref=e77]:
+      - generic [ref=e78]:
+        - text: Pose
+        - combobox "Review pose" [ref=e79]:
+          - option "Walk cycle"
+          - option "Idle"
+          - option "Step 1"
+          - option "Step 2"
+          - option "Stunned"
+          - option "Stunned · close-up"
+          - option "Frozen"
+          - option "Frozen · close-up" [selected]
+      - generic [ref=e80]:
+        - text: Background
+        - combobox "Review background" [ref=e81]:
+          - option "Light" [selected]
+          - option "Night"
+      - link "Back to game" [ref=e82] [cursor=pointer]:
+        - /url: /
+    - status [ref=e83]: 135 character frames checked · 9 characters · 8 directions · 5 cart frames
