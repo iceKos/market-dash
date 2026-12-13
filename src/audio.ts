@@ -1,3 +1,4 @@
+import { iceSound } from './ice-audio.ts';
 import { thunderClap } from './thunder-audio.ts';
 import { createBand, tracks, pitch, SEOUL_BPM } from './soundtrack.ts';
 import { TICK_RATE, type StageId } from '../shared/game.ts';
@@ -63,6 +64,12 @@ export function createGameAudio() {
   let master: GainNode | undefined;
   let noiseBuffer: AudioBuffer | undefined;
   let stormBuffer: AudioBuffer | undefined;
+  let frostBuffer: AudioBuffer | undefined;
+  let frostSource: AudioBufferSourceNode | undefined;
+  function stopFreeze() {
+    frostSource?.stop();
+    frostSource=undefined;
+  }
   let lastThunder = -Infinity;
   let mode: MusicMode = 'lobby';
   let stage: StageId = 'supermarket';
@@ -276,12 +283,18 @@ export function createGameAudio() {
         blip(118,.53,.32,'sine',36,.016);
         break;
       }
-      case 'freeze':
-        noise(bus,t,.52,2100,.21*strength,'bandpass');
-        blip(240,.38,.21,'sine',74);
-        notes([88,83,78],.055,.13);
-        [90,95,100,102].forEach((n,i)=>blip(pitch(n),.63,.061,'sine',pitch(n),.15+i*.075));
+      case 'freeze': {
+        stopFreeze();
+        frostBuffer ??= iceSound(context);
+        if (elapsed >= frostBuffer.duration) break;
+        frostSource = context.createBufferSource();
+        frostSource.buffer = frostBuffer;
+        const volume = context.createGain();
+        volume.gain.value = strength;
+        frostSource.connect(volume).connect(bus);
+        frostSource.start(t,Math.max(0,elapsed));
         break;
+      }
       case 'hit':
         noise(bus,t,.12,780,.23*strength,'lowpass');
         blip(138,.16,.23,'triangle',52);
@@ -358,8 +371,10 @@ export function createGameAudio() {
       footstep = 0;
       scheduleMovement();
     },
+    stopFreeze,
     musicMode(next: MusicMode, nextStage: StageId = stage) {
       if (mode===next && stage===nextStage) return;
+      stopFreeze();
       stage = nextStage;
       mode = next;
       step = 0;

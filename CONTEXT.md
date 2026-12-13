@@ -28,7 +28,7 @@
 | **Speed Boost** | 30% | รองเท้าวิ่งเขียวไลม์ เพิ่มความเร็ว ×1.5 นาน 4 วินาที มีริ้วลมเขียวไลม์โค้งตามทางวิ่งและเสียงเร่งความเร็ว |
 | **Shield** | 25% | ฟองแก้วฟ้าใสครอบคนกับรถ มีเกล็ดหกเหลี่ยมแตกออกเมื่อโล่หาย อยู่ 9 วินาที รับการโจมตีหนึ่งครั้ง สำหรับ Deep Freeze จะลดผลจากหยุดนิ่งเป็นเดินช้า |
 | **Spill bomb** | 17% | ระเบิดอัตโนมัติหลังเกิด 7 วินาที วงสีชมพูบอกระยะ มีเสียงเตือนใกล้ตัวเร่งขึ้นใน 2 วินาทีสุดท้าย ของหล่นในรัศมีเก็บคืนได้ภายใน 15 วินาที |
-| **Deep Freeze** | 8% | คลื่นเกล็ดหิมะ ตามด้วยก้อนน้ำแข็งคลุมตัวหรือเกล็ดน้ำแข็งรอบล้อ เก็บแล้วแช่แข็งคู่แข่งทั่วสนาม 1.6 วินาที รวม Checkout ผู้มีโล่เสียโล่หนึ่งครั้งและเข็นได้ที่ 50% ทุกคนที่โดนใช้ Dash ไม่ได้ระหว่างติดผล ของในรถอยู่ครบ |
+| **Deep Freeze** | 8% | เกล็ดหิมะแตกเหนือหัวผู้ใช้ คลื่นเย็นแผ่ทั่วสนาม ตัวละครทำหน้าหนาวในก้อนน้ำแข็งใสซึ่งเริ่มร้าวก่อนหลุด 0.4 วินาที ถ้ามีโล่ โดมจะแตกและทิ้งรอยน้ำแข็งตามรถ เก็บแล้วแช่แข็งคู่แข่งทั่วสนาม 1.6 วินาที รวม Checkout ผู้มีโล่เสียโล่หนึ่งครั้งและเข็นได้ที่ 50% ทุกคนที่โดนใช้ Dash ไม่ได้ระหว่างติดผล ของในรถอยู่ครบ |
 | **Chicken chase** | 10% | ไก่มีเส้นลมและขนกระจายตอนชน ไล่คู่แข่งออนไลน์ที่ใกล้ที่สุดสูงสุด 7 วินาที โดนแล้วกระเด็นแต่ของในรถอยู่ครบ โล่กันได้ โหมด Solo ไก่บินหนี |
 | **Thunderstorm** | 10% | เมฆม่วงกับสายฟ้าเหลือง ผู้ใช้มีออร่าสายฟ้าสีม่วง ฟ้าผ่าคู่แข่งทั่วสนามรวม Checkout โล่กันได้หนึ่งครั้ง คนที่โดนเสียสินค้าทั้งรถโดยไม่มีของตกให้เก็บคืน และติดสตั๊น 2 วินาที เดิน พุ่ง และเก็บของไม่ได้ ทั้ง 9 ตัวมีสีหน้ามึนเฉพาะตัวเมื่อเห็นหน้า มีดาวหมุนเหนือหัวและเวลาที่เหลือใน HUD |
 
@@ -58,11 +58,11 @@
 | กติกาไอเท็ม, โอกาสสุ่ม, เป้าหมายไก่ | [server/powerups.ts](server/powerups.ts), [shared/powerups.ts](shared/powerups.ts), [server/chickens.ts](server/chickens.ts) |
 | การโหวต, Next Stop, การเลือกตัวละคร | [shared/match-setup.ts](shared/match-setup.ts), [src/match-setup.ts](src/match-setup.ts) |
 | HUD, การควบคุม, renderer และเสียง | [src/main.ts](src/main.ts), [src/scene.ts](src/scene.ts), [src/audio.ts](src/audio.ts) |
-| เอฟเฟกต์ไอเท็ม | [item-effects.ts](src/item-effects.ts), [player-effects.ts](src/player-effects.ts), [thunder-effects.ts](src/thunder-effects.ts), [chicken-effects.ts](src/chicken-effects.ts), [ice-effects.ts](src/ice-effects.ts) |
+| เอฟเฟกต์ไอเท็ม | [item-effects.ts](src/item-effects.ts), [player-effects.ts](src/player-effects.ts), [thunder-effects.ts](src/thunder-effects.ts), [chicken-effects.ts](src/chicken-effects.ts), [ice-effects.ts](src/ice-effects.ts), [ice-audio.ts](src/ice-audio.ts), [status-face.ts](src/status-face.ts), [frost-face.ts](src/frost-face.ts) |
 | ทะเบียนงานภาพและระบบสไปร์ต | [src/art.ts](src/art.ts), [src/sprites.ts](src/sprites.ts), [docs/ART.md](docs/ART.md) |
 | หน้าพรีวิวเอฟเฟกต์กับเสียง | [effects.html](effects.html), [src/effects-review.ts](src/effects-review.ts) |
 
-งานภาพใช้สไปร์ต 8 ทิศสำหรับตัวละครและรถเข็นคนเล่น `src/sprites.ts` ตัดภาพตาม alpha และรองรับ crop, pivot, offset และ matte cleanup รายช่อง ภาพพรีวิวด่านอยู่ใน [public/art/stage-previews/](public/art/stage-previews/) ใช้ `?artReview=1` ดูท่าตัวละครและ `?artDebug=1` ดูขอบสิ่งกีดขวางกับจุดยึดรถ
+งานภาพใช้สไปร์ต 8 ทิศสำหรับตัวละครและรถเข็นคนเล่น `src/sprites.ts` ตัดภาพตาม alpha และรองรับ crop, pivot, offset และ matte cleanup รายช่อง ภาพพรีวิวด่านอยู่ใน [public/art/stage-previews/](public/art/stage-previews/) ใช้ `?artReview=1` ดูท่าตัวละคร `?artReview=ice` ดูสีหน้าตอนแช่แข็ง `?artReview=faces` ดูสีหน้าตอนสตั๊นและ `?artDebug=1` ดูขอบสิ่งกีดขวางกับจุดยึดรถ
 
 ## รันและตรวจในเครื่อง
 

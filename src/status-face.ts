@@ -1,3 +1,4 @@
+import { coldEye, frostyDetails } from './frost-face.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import type { Atlas } from './sprites.ts';
 
@@ -79,7 +80,7 @@ function spiral(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, reverse:boolean) {
   ctx.restore();
 }
 
-function mouth(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, art:Expression, profile:boolean) {
+function mouth(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, art:Expression, profile:boolean, teeth=false, chatter=false) {
   if (!art.fur) return;
   ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(rx,ry);
   // Feather into the muzzle below the nose and preserve the silhouette.
@@ -93,6 +94,7 @@ function mouth(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, art:Expression, profile:boo
   ctx.fillStyle=wash;ctx.fillRect(-1.5,bill ? -1.45 : -1,3,3);
   ctx.restore();
   ctx.lineCap='round';ctx.lineJoin='round';
+  if (chatter) ctx.translate(0,.16);
   if (bill) {
     if (profile) {
       // Close the gap between the two halves of the open side-view bill.
@@ -115,6 +117,15 @@ function mouth(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, art:Expression, profile:boo
     ctx.beginPath();ctx.moveTo(-.95,.1);ctx.quadraticCurveTo(0,-.36,.95,.1);ctx.stroke();
     ctx.beginPath();ctx.ellipse(-.21,-.68,.19,.091,-.4,0,Math.PI*2);
     ctx.fillStyle='#fff4b6';ctx.fill();
+  } else if (teeth) {
+    ctx.beginPath(); ctx.roundRect(-.84,-.39,1.68,chatter?1.14:.91,.38);
+    ctx.fillStyle='#fffdf7'; ctx.fill(); ctx.strokeStyle='#542d38'; ctx.lineWidth=.17; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-.79,.09); ctx.lineTo(.79,.09);
+    ctx.lineWidth=chatter ? .28 : .10; ctx.stroke();
+    ctx.lineWidth=.055;
+    for (const x of [-.36,.36]) {
+      ctx.beginPath(); ctx.moveTo(x,-.35); ctx.lineTo(x,.44); ctx.stroke();
+    }
   } else if (art.lip==='gasp') {
     ctx.fillStyle='#592429';ctx.beginPath();ctx.ellipse(0,.08,.52,.7,0,0,Math.PI*2);ctx.fill();
     ctx.fillStyle='#df7071';ctx.beginPath();ctx.ellipse(0,.46,.34,.22,0,0,Math.PI*2);ctx.fill();
@@ -132,12 +143,18 @@ function mouth(ctx:Canvas, [x,y,rx,ry,angle=0]:Oval, art:Expression, profile:boo
 
 // Build only the three face-bearing poses once. drawSprite applies the same
 // pivot, mirroring and sway as the normal sheet. Never paint into that sheet.
-const cache = new WeakMap<Atlas,Atlas>();
-export function stunPose(atlas:Atlas, character:number, view:number) {
+const poses = {
+  stun: new WeakMap<Atlas,Atlas>(),
+  cold: new WeakMap<Atlas,Atlas>(),
+  chatter: new WeakMap<Atlas,Atlas>(),
+};
+export function statusPose(atlas:Atlas, character:number, view:number, state:keyof typeof poses) {
+  const cache=poses[state];
   if (view>=3 || !atlas.frames[view]?.h) return atlas;
   const cached=cache.get(atlas);
   if (cached) return cached;
-  const art=expressions[CHARACTERS[character].portrait];
+  const id=CHARACTERS[character].portrait;
+  const art=expressions[id];
   const source=document.createElement('canvas');
   let width=0;
   const frames=atlas.frames.slice(0,3).map(frame=>{
@@ -153,11 +170,23 @@ export function stunPose(atlas:Atlas, character:number, view:number) {
     ctx.save();ctx.translate(frame.x,0);
     ctx.beginPath();ctx.rect(0,0,frame.w,height);ctx.clip();
     ctx.drawImage(atlas.source,x,y,w,h,0,0,frame.w,height);
-    if (face.mouth) mouth(ctx,face.mouth,art,i===2);
-    face.eyes.forEach((eye,index)=>spiral(ctx,eye,index===1));
+    const cold=state!=='stun';
+    const teeth=cold && (id==='red-panda'||id==='shih-tzu');
+    if (face.mouth) mouth(ctx,face.mouth,art,i===2,teeth,state==='chatter');
+    if (cold) frostyDetails(ctx,id,frame.w,i,face.mouth);
+    face.eyes.forEach((eye,index)=>{
+      if (cold) coldEye(ctx,eye,id,index===1,art.fur);
+      else spiral(ctx,eye,index===1);
+    });
     ctx.restore();
   });
   const pose={source,frames,ready:atlas.ready};
   cache.set(atlas,pose);
   return pose;
+}
+
+export function coldPose(atlas:Atlas, character:number, view:number, age:number, reduced:boolean) {
+  const id=CHARACTERS[character].portrait;
+  const chatters=id==='turtle'||id==='red-panda'||id==='duckling'||id==='shih-tzu';
+  return statusPose(atlas,character,view,!reduced && chatters && Math.sin(age*52)>0 ? 'chatter' : 'cold');
 }

@@ -372,7 +372,7 @@ function updateUI(msg:UI){
   }
   knownThunder = new Set((msg.thunder ?? []).map(strike => strike.id));
   if (msg.iceWave && msg.iceWave.id !== lastIceWave) {
-    if (audioSnapshotReady && phase === 'playing') audio.play('freeze');
+    if (audioSnapshotReady && phase === 'playing') audio.play('freeze',1,Math.max(0,(serverTick-msg.iceWave.tick)/TICK_RATE));
     lastIceWave = msg.iceWave.id;
   }
   currentPowers = msg.powerups ?? [];

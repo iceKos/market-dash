@@ -1,4 +1,4 @@
-import { stunPose } from './stun-face.ts';
+import { statusPose, coldPose } from './status-face.ts';
 import { itemLight, fuseRing, spillBurst } from './item-effects.ts';
 import { atmosphere, skyline, stallLights } from './atmosphere.ts';
 import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } from './market-motion.ts';
@@ -6,7 +6,9 @@ import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-e
 import { SEOUL_BPM } from './soundtrack.ts';
 import { SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
 import { drawStun, stormKick, drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
-import { drawIceCoat, drawIceWave } from './ice-effects.ts';
+import {
+  drawIceCoat, drawIceWave, breath, FrostTrail, frostShield, iceCrest, icyWheels, screenFrost, thawBurst,
+} from './ice-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK, unpackCart } from '../shared/protocol.ts';
@@ -124,6 +126,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
   let focusX = WIDTH / 2;
   let focusZ = DEPTH / 2;
   const drivers = COLORS.map(() => ({
+    frozenUntil: -Infinity, trail: new FrostTrail(), iceX: 0, iceY: 0,
     heading: 0, basket: basketMotion(), brakeAt: -Infinity, visible: false,
     x: 0, z: 0, stride: 0, walkWeight: 0,
     flags: 0, dashAt: -Infinity, impactAt: -Infinity, landedAt: -Infinity, impulse: 0,
@@ -600,6 +603,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
     },
     resetMotion() {
       kickAt = -Infinity;
+      ice.clear(); iceWave = undefined;
       drawnStock = 0;
       drawnDrops = [];
       reward = undefined;
@@ -634,7 +638,6 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       scans.clear();
       blasts = [];
       thunder = []; chickens = []; chickenViews.clear();
-      ice.clear(); iceWave = undefined;
     },
     preloadCharacter: characterAtlas,
     updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale, nextThunder: readonly ThunderStrike[] = [], nextChickens: readonly ChickenSnapshot[] = [], nextIce: readonly IceStatus[] = [], nextIceWave?: IceWave) {
@@ -701,9 +704,16 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       ctx.fillStyle = art.backdrop?.underlay ?? '#d9eddb';
       ctx.fillRect(0, 0, width, height);
+      const waveAge = iceWave ? (tick - iceWave.tick) / TICK_RATE : Infinity;
+      const chillKick = reduced || waveAge < 0 || waveAge > .31 ? 0 : Math.min(4,width*.006) * (1-waveAge/.31);
+      if (chillKick) ctx.translate(chillKick*Math.sin(waveAge*103),chillKick*Math.sin(waveAge*76));
       const kick = stormKick(time-kickAt,width,height,reduced);
       ctx.translate(width/2+(kick?.x ?? 0),height/2+(kick?.y ?? 0));
       if (kick) ctx.scale(kick.scale,kick.scale);
+      if (chillKick) {
+        const cover = 1+2*chillKick/Math.min(width,height);
+        ctx.scale(cover,cover);
+      }
       ctx.translate(-focusX*zoom,-focusZ*tilt*zoom);
       ctx.scale(zoom, zoom);
 
@@ -1052,6 +1062,8 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const { x, z } = state;
         const distance = player.visible ? Math.hypot(x - player.x, z - player.z) : 0;
         if (!player.visible) {
+          player.frozenUntil = -Infinity;
+          player.trail = new FrostTrail();
           player.heading = state.heading;
           player.stride = 0;
           player.walkWeight = 0;
@@ -1068,8 +1080,20 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const { view, mirror } = spriteDirection(player.heading);
         const shock = shocks.get(i);
         const stunned = shock && !shock.target[4];
-        const knockedBack = !stunned && Boolean(state.flags & KNOCKBACK);
-        const moving = !stunned && !knockedBack && Math.hypot(state.vx, state.vz) > .12;
+        const iceStatus = ice.get(i);
+        const chilled = iceStatus && iceStatus[1] > tick ? iceStatus : undefined;
+        const frozen = chilled?.[2] === IceMode.Frozen;
+        const slowed = chilled?.[2] === IceMode.Slow;
+        const left = chilled ? (chilled[1]-tick)/TICK_RATE : 0;
+        const iceAge = ICE_TICKS/TICK_RATE - left;
+        // Snapshots drop the status on expiry. Keep its deadline and last position
+        // locally so the release can finish independently of the moving shopper.
+        if (frozen) player.frozenUntil = chilled[1];
+        const thawAge = (tick-player.frozenUntil)/TICK_RATE;
+        const rebound = !reduced && !chilled && !stunned && thawAge>=0 && thawAge<.31
+          ? Math.sin(Math.PI*thawAge/.31) : 0;
+        const knockedBack = !frozen && !stunned && Boolean(state.flags & KNOCKBACK);
+        const moving = !frozen && !stunned && !knockedBack && Math.hypot(state.vx, state.vz) > .12;
         player.walkWeight += (Number(moving) - player.walkWeight) * (1 - Math.exp(-20 * frameSeconds));
         if (moving && distance < .65) {
           // Ignore small reconciliation wiggles and cap the contribution of a network correction.
@@ -1086,7 +1110,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         if ((player.flags & DASHING) && !(state.flags & DASHING)) player.brakeAt = time;
         player.flags = state.flags;
 
-        const dashing = !stunned && Boolean(state.flags & DASHING);
+        const dashing = !chilled && !stunned && Boolean(state.flags & DASHING);
         const impact = Math.min(1, (time - player.impactAt) / .37);
         const contact = Math.min(1, (time - player.landedAt) / .26);
         const recoil = Math.sin(impact * Math.PI * 2.6) * (1 - impact);
@@ -1095,7 +1119,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const wave = Math.sin(player.stride * Math.PI * 2);
         const stepWeight = Math.min(1, Math.abs(wave) * 1.65) * player.walkWeight;
         const actionRow = dashing ? 1 + Math.floor((time - player.dashAt) * 16) % 2 : wave >= 0 ? 1 : 2;
-        const poseWeight = stunned || knockedBack || impact < .20 ? 0 : dashing ? 1 : stepWeight;
+        const poseWeight = frozen || stunned || knockedBack || impact < .20 ? 0 : dashing ? 1 : stepWeight;
         const dx = Math.sin(player.heading), dz = Math.cos(player.heading);
         const characterIndex = matchCharacters?.get(i) ?? (i === seat ? practiceCharacter ?? i : i);
         const characterArt = CHARACTER_ART[characterIndex] ?? CHARACTER_ART[0];
@@ -1105,16 +1129,18 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const impactX = Math.sin(recoilAngle) * recoil;
         const impactZ = Math.cos(recoilAngle) * recoil;
         const brake = Math.min(1,(time-player.brakeAt)/.32);
-        const settle = reduced || knockedBack ? 0 : Math.sin(brake*Math.PI*2)*(1-brake);
+        const settle = reduced || frozen || knockedBack ? 0 : Math.sin(brake*Math.PI*2)*(1-brake);
         const dizzy = stunned && !reduced ? .094*Math.sin(shock.age*11) : 0;
-        const lean = dizzy + (dashing ? dx*.2 : 0) + recoil*Math.sin(recoilAngle)*.38 +
+        const shiver = frozen && !reduced ? .022*Math.sin(iceAge*62+i*2) : 0;
+        const shakeOff = rebound ? rebound*.15*Math.sin(thawAge*33) : 0;
+        const lean = shiver + shakeOff + dizzy + (dashing ? dx*.2 : 0) + recoil*Math.sin(recoilAngle)*.38 +
           (reduced ? 0 : settle*dx*.12+wave*player.walkWeight*.026);
         const compression = (dashing ? .04 : 0) + Math.max(0,recoil)*.12 + settle*.103;
         const bodyHeight = characterArt.height * (1 - compression);
         const bodyX = turtleX + impactX * .29 + offsetX * (mirror ? -1 : 1);
         const hop = knockedBack && !reduceMotion.matches ? Math.sin(Math.PI * impact) * .24 : 0;
-        const bob = dashing || reduceMotion.matches ? 0 : Math.abs(wave) * player.walkWeight * .03;
-        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob - hop + offsetY;
+        const bob = frozen || dashing || reduceMotion.matches ? 0 : Math.abs(wave) * player.walkWeight * .03;
+        const bodyY = turtleZ * tilt + impactZ * .12 - Math.max(0, recoil) * .12 - bob - hop - .23*rebound + offsetY;
         const basketX = cartX + impactX * .19;
         const items = cart.get(i) ?? emptyCart;
         const count = items.length;
@@ -1125,8 +1151,6 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const basketTilt = lean*.36-dx*settle*.12;
         shadow(turtleX, turtleZ - .05, 1.04, .72, .25);
         shadow(cartX, cartZ, 1.22, 1.02);
-        const iceStatus = ice.get(i);
-        const chilled = iceStatus && iceStatus[1] > tick ? iceStatus : undefined;
         const power = playerPowers?.get(i);
         const boosted = Boolean(power && power[0] > tick && !chilled && !stunned);
         const shielded = Boolean(power && power[1] > tick);
@@ -1136,7 +1160,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         if (boosted) drawList.push({ depth: Math.min(turtleZ, cartZ) - .005, draw: () =>
           playerEffects.speed(ctx, i, bodyX, bodyY, time, moving, reduceMotion.matches) });
         const domeX = x + dx * .08, domeY = (z + dz * .08) * tilt;
-        if (shielded || (!reduced && playerEffects.breaking(i,time))) {
+        if (shielded || (!slowed && !reduced && playerEffects.breaking(i,time))) {
           drawList.push({ depth: Math.min(turtleZ, cartZ) - .01, draw: () =>
             playerEffects.shield(ctx, i, domeX, domeY, characterArt.height, time, false, reduceMotion.matches) });
           drawList.push({ depth: Math.max(turtleZ, cartZ) + .02, draw: () =>
@@ -1164,7 +1188,9 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
           ctx.save();
           if (electrocuted) ctx.globalAlpha = .12;
           if (poseWeight < .99) {
-            const idle = stunned ? stunPose(sheet, sheet === mochi ? 0 : characterIndex, view) : sheet;
+            const portrait = sheet === mochi ? 0 : characterIndex;
+            const idle = frozen ? coldPose(sheet, portrait, view, iceAge, reduced)
+              : stunned ? statusPose(sheet, portrait, view, 'stun') : sheet;
             sprite(idle, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
           }
           if (poseWeight > .01) {
@@ -1180,13 +1206,29 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         } });
         if (stunned) drawList.push({ depth: Math.max(turtleZ, cartZ) + .04, draw: () =>
           drawShockSkeleton(ctx, bodyX, bodyY, bodyHeight, characterIndex, shock.age, reduceMotion.matches) });
-        if (chilled) {
-          const left = (chilled[1] - tick) / TICK_RATE;
-          const age = ICE_TICKS / TICK_RATE - left;
-          const frozen = chilled[2] === IceMode.Frozen;
-          drawList.push({ depth: Math.max(turtleZ, cartZ) + .05, draw: () =>
-            drawIceCoat(ctx, bodyX, bodyY, bodyHeight, frozen, age, left, reduceMotion.matches) });
+        const front = Math.max(turtleZ,cartZ);
+        if (!reduced) player.trail.draw(ctx,x,z*tilt,time,slowed);
+        if (frozen) {
+          player.iceX = bodyX; player.iceY = bodyY;
+          drawList.push({depth: front+.05, draw: () => {
+            drawIceCoat(ctx,bodyX,bodyY,bodyHeight,iceAge,left,reduced);
+            if (!reduced && view<=2) {
+              const side = mirror ? -1 : 1;
+              breath(ctx,bodyX+side*bodyHeight*view*.16,bodyY-bodyHeight*.56,bodyHeight,side,iceAge);
+            }
+          }});
+        } else if (slowed) {
+          drawList.push({depth: front+.05, draw: () => {
+            if (!reduced) frostShield(ctx,domeX,domeY,characterArt.height,iceAge);
+            icyWheels(ctx,cartX,basketY,CART_ART.widths[view]);
+          }});
+        } else if (!reduced && thawAge>=0 && thawAge<.46) {
+          drawList.push({depth: front+.06, draw: () =>
+            thawBurst(ctx,player.iceX,player.iceY,characterArt.height,thawAge)});
         }
+        const crest = iceWave?.caster===i && waveAge>=0 && waveAge<.72;
+        if (crest) drawList.push({depth: front+.08, draw: () =>
+          iceCrest(ctx,bodyX,bodyY-bodyHeight-.83,waveAge,reduced)});
         drawList.push({ depth: cartZ, draw: () =>
           sprite(carts,view,basketX,basketY,CART_ART.height,CART_ART.widths[view],mirror,basketTilt) });
         items.forEach((type,index)=>{
@@ -1213,7 +1255,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const name = playerNames?.get(i)?.trim() || 'P' + (i + 1);
         const letters = Array.from(name);
         const shortName = letters.length > 20 ? letters.slice(0, 19).join('') + '…' : name;
-        tags.push({ seat: i, text: shortName + (chilled ? ' ❄' : chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - (stunned ? 1.34 : .34) });
+        tags.push({ seat: i, text: shortName + (chilled ? ' ❄' : chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - (stunned ? 1.34 : crest ? 1.98 : frozen ? .65 : .34) });
       });
       for (const [id, owner, target, packedX, packedZ, angle, phase, phaseTick] of chickens) {
         const x = packedX / 256, z = packedZ / 256, heading = angle * Math.PI / 128;
@@ -1237,7 +1279,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const caster=states.get(strike.caster);
         if (caster) drawStormCast(ctx,caster.x,caster.z*tilt,(tick-strike.tick)/TICK_RATE,reduced);
       }
-      if (iceWave) drawIceWave(ctx, iceWave.x, iceWave.z * tilt, tilt, (tick - iceWave.tick) / TICK_RATE, reduceMotion.matches);
+      if (iceWave) drawIceWave(ctx, iceWave.x, iceWave.z * tilt, tilt, waveAge, reduced);
       playerEffects.dust(ctx, time, (depth, draw) => drawList.push({ depth, draw }));
       drawList.sort((a, b) => a.depth - b.depth);
       for (const entry of drawList) entry.draw();
@@ -1276,6 +1318,11 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
             ctx.fillStyle = '#ff3b83'; ctx.fill();
           }
         }
+      }
+      if (waveAge < 1.13 && !reduced) {
+        ctx.save(); ctx.setTransform(pixelRatio,0,0,pixelRatio,0,0);
+        screenFrost(ctx,width,height,waveAge,reduced);
+        ctx.restore();
       }
       if (own && neededGoods) drawDirections(own, neededGoods, Boolean(cart.get(seat)?.length), tick, zoom);
       // Keep names legible in front of fixtures, and draw the local marker last.
