@@ -8,7 +8,7 @@ import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS, COLORS, FLASH_SALE_TICKS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
-import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE, ICE_SLOW_MULTIPLIER, IceMode } from '../shared/powerups.ts';
+import { THUNDER_STUN_TICKS, POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE, ICE_SLOW_MULTIPLIER, IceMode } from '../shared/powerups.ts';
 import type { Blast, PowerPickup, PowerStatus, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import type { Driver } from '../shared/protocol.ts';
 import { takeLaunchToken, sessionIdFromUrl, toPlatform } from './naka-platform.ts';
@@ -95,7 +95,11 @@ let audioSnapshotReady=false;
 let lastCountdown=Infinity;
 let knownBlasts=new Set<number>();
 let knownThunder=new Set<number>();
+let stunUntil=0;
 let ice: IceStatus | undefined;
+function immobilized() {
+  return serverTick<stunUntil || (ice?.[2]===IceMode.Frozen && serverTick<ice[1]);
+}
 let lastIceWave = 0;
 let knownChickenPhases = new Map<number, number>();
 let currentPowers: PowerPickup[] = [];
@@ -133,7 +137,7 @@ function mode(next:typeof phase){
   if(next!=='playing'){
     held.clear();touchX=touchZ=0;dash=false;localDashUntil=0;
     powerStatus=[0, 0, 0, PowerKind.Speed, false];powerNoticeUntil=0;
-    ice=undefined;
+    ice=undefined;stunUntil=0;
     flashSale=undefined;el('flash-sale').hidden=true;
   }
 }
@@ -141,7 +145,7 @@ function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.se
 function resetStream(){
   view?.resetMotion();
   playerPowers.clear();
-  ice=undefined;lastIceWave=0;
+  ice=undefined;stunUntil=0;lastIceWave=0;
   neededGoods = [];
   baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
@@ -239,11 +243,19 @@ function receive(msg:any){
 }
 function updateUI(msg:UI){
   const nextIce = msg.ice?.find(([id]) => id === seat);
-  if (nextIce && (ice?.[1] !== nextIce[1] || ice[2] !== nextIce[2])) {
+  // Use the server's strike tick, including when rejoining midway through a stun.
+  let nextStun = 0;
+  for (const strike of msg.thunder ?? []) {
+    if (strike.targets.some(([id,,,,blocked])=>id===seat && !blocked))
+      nextStun = Math.max(nextStun, strike.tick + THUNDER_STUN_TICKS);
+  }
+  if (nextStun>stunUntil || nextIce && (ice?.[1] !== nextIce[1] || ice[2] !== nextIce[2])) {
+    dash=false;
     pending.length=0;localDashUntil=0;correctionX=correctionZ=0;
     const self=current.get(seat);
     if(self)predicted={...self};
   }
+  stunUntil=nextStun;
   ice=nextIce;
   if(phase==='playing'){
     const ownScore=msg.players.find(([id])=>id===seat);
@@ -352,9 +364,9 @@ function updateUI(msg:UI){
       view?.thunderImpact();
       audio.play('thunder');
       const hit = strike.targets.find(target => target[0] === seat);
-      powerNotice = strike.caster === seat ? (strike.targets.length ? '⛈ Thunderstorm! Rival carts struck!' : '⛈ Thunderstorm! No rivals in solo.')
+      powerNotice = strike.caster === seat ? (strike.targets.length ? '⛈ Thunderstorm! Lightning strikes!' : '⛈ Thunderstorm! No rivals in solo.')
         : hit?.[4] ? '🛡 Shield blocked the lightning!'
-        : '⛈ Lightning! Cart wiped — restock at the shelves!';
+        : '⛈ Lightning! Cart emptied. Restock at the shelves!';
       powerNoticeUntil = performance.now() + 3200;
     }
   }
@@ -392,7 +404,7 @@ function updateUI(msg:UI){
 }
 function visualPrediction(player:Driver, now:number){
   const visual={...player};
-  if (ice && serverTick < ice[1] && ice[2]===IceMode.Frozen) return visual;
+  if (immobilized()) return visual;
   const knockedBack = Boolean(player.flags & KNOCKBACK);
   const elapsed=Math.min((knockedBack ? 2 : 1)/TICK_RATE,Math.max(0,(now-(knockedBack ? receivedAt : predictionAt))/1000));
   moveDriver(visual,visual.vx*elapsed,visual.vz*elapsed,arena);
@@ -419,7 +431,7 @@ function state(bytes:ArrayBuffer){
     lastSoundFlags=self.flags;
     pending=pending.filter(input=>{const delta=(input.seq-ack)&65535;return delta>0&&delta<32768;});
     const correction={...self};
-    if (self.flags & KNOCKBACK || ice && serverTick < ice[1] && ice[2]===IceMode.Frozen) {
+    if (self.flags & KNOCKBACK || immobilized()) {
       pending.length = 0;
       localDashUntil = 0;
     } else {
@@ -430,7 +442,7 @@ function state(bytes:ArrayBuffer){
         correction.z=replay.z;
       }
     }
-    if(before && !((self.flags ^ before.flags) & KNOCKBACK)){
+    if(before && !immobilized() && !((self.flags ^ before.flags) & KNOCKBACK)){
       const after=visualPrediction(correction,receivedAt);
       correctionX+=before.x-after.x;
       correctionZ+=before.z-after.z;
@@ -458,6 +470,7 @@ function axes(){
 function control(now:number){
   const active=socket;
   if(!active||active.readyState!==WebSocket.OPEN||active.bufferedAmount>8192)return;
+  if (serverTick<stunUntil) dash=false;
   const a=axes(),signature=a.x+','+a.z;
   if(now<nextInput)return;
   const tickAt=nextInput ? Math.max(nextInput,now-TICK_MS) : now;
@@ -474,7 +487,7 @@ function control(now:number){
     active.send(encodeInput(sequence,serverTick,a.x,a.z,dash&&!iceMode));
     lastAxes=signature;lastSent=now;dash=false;
   }
-  if(!self||knockedBack||iceMode===IceMode.Frozen)return;
+  if(!self||knockedBack||immobilized())return;
   const boosting=now<localDashUntil;
   if(!boosting&&(a.x||a.z))self.heading=Math.atan2(a.x,a.z);
   const speed = iceMode===IceMode.Slow ? ICE_SLOW_MULTIPLIER : serverTick < powerStatus[0] ? SPEED_MULTIPLIER : 1;
@@ -524,18 +537,20 @@ function frame(now:number){
     el('timer').classList.toggle('urgent',seconds<=25);
     text('timer',String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0'));
     const cooldown=Math.max(0,(current.get(seat)?.dash??0)-estimated);
+    const stunSeconds=Math.max(0,Math.ceil((stunUntil-estimated)*10/TICK_RATE)/10);
     const iceSeconds=ice ? Math.max(0, (ice[1]-estimated)/TICK_RATE) : 0;
     const dashButton=el<HTMLButtonElement>('dash');
-    dashButton.classList.toggle('cooldown',cooldown>0||iceSeconds>0);
+    dashButton.classList.toggle('cooldown',cooldown>0||stunSeconds>0||iceSeconds>0);
     dashButton.style.setProperty('--dash-angle', (Math.min(1,cooldown/(5*TICK_RATE))*360)+'deg');
-    dashButton.querySelector('small')!.textContent=iceSeconds>0?'❄ '+iceSeconds.toFixed(1)+'s':cooldown>0?(cooldown/TICK_RATE).toFixed(1)+'s':'Dash';
+    dashButton.querySelector('small')!.textContent=stunSeconds>0?'★ '+stunSeconds.toFixed(1)+'s':iceSeconds>0?'❄ '+iceSeconds.toFixed(1)+'s':cooldown>0?(cooldown/TICK_RATE).toFixed(1)+'s':'Dash';
     const saleSeconds=flashSale ? Math.max(0,Math.ceil((flashSale[1]-estimated)/TICK_RATE)) : 0;
     el('flash-sale').hidden=saleSeconds===0;
     const saleCountdown=el('flash-sale-seconds');
     if(saleSeconds && saleCountdown.textContent!==saleSeconds+'s')saleCountdown.textContent=saleSeconds+'s';
     const effects:string[]=[];
+    if(stunSeconds>0)effects.push('★ Stunned '+stunSeconds.toFixed(1)+'s');
     if(iceSeconds>0)effects.push('❄ '+(ice?.[2]===IceMode.Frozen?'Frozen':'Slowed')+' '+iceSeconds.toFixed(1)+'s');
-    if(powerStatus[0]>estimated)effects.push(POWER_ART[PowerKind.Speed].icon+' Boost '+Math.ceil((powerStatus[0]-estimated)/TICK_RATE)+'s');
+    if(!stunSeconds&&powerStatus[0]>estimated)effects.push(POWER_ART[PowerKind.Speed].icon+' Boost '+Math.ceil((powerStatus[0]-estimated)/TICK_RATE)+'s');
     if(powerStatus[1]>estimated)effects.push('🛡️ Shield '+Math.ceil((powerStatus[1]-estimated)/TICK_RATE)+'s');
     const effectsText=effects.join(' · ');
     const status=el('power-status');
@@ -555,7 +570,7 @@ function frame(now:number){
     chicken[6] === CHICKEN_PHASE.Chase && Math.hypot(chicken[3] / 256 - ownDriver.x, chicken[4] / 256 - ownDriver.z) < 8)) {
     audio.play('chicken', .42); nextChickenCluck = now + 1250;
   }
-  const moveSpeed = phase==='playing' && socket?.readyState===WebSocket.OPEN && !document.hidden
+  const moveSpeed = phase==='playing' && !immobilized() && socket?.readyState===WebSocket.OPEN && !document.hidden
     && ownDriver && !(ownDriver.flags & (DASHING | KNOCKBACK)) ? Math.hypot(ownDriver.vx,ownDriver.vz) : 0;
   audio.movement(moveSpeed, (!ice || ice[1]<=estimated) && powerStatus[0]>estimated);
   lastDrawAt=now;

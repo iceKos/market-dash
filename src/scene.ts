@@ -4,14 +4,14 @@ import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } f
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
 import { SEOUL_BPM } from './soundtrack.ts';
 import { SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
-import { stormKick, drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
+import { drawStun, stormKick, drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
 import { drawIceCoat, drawIceWave } from './ice-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK, unpackCart } from '../shared/protocol.ts';
 import type { Arena, FlashSale } from '../shared/game.ts';
 import type { Driver } from '../shared/protocol.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE, ICE_TICKS, IceMode } from '../shared/powerups.ts';
+import { THUNDER_STUN_TICKS, BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE, ICE_TICKS, IceMode } from '../shared/powerups.ts';
 import type { Blast, PowerPickup, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import { spriteDirection } from './mochi.ts';
 
@@ -663,7 +663,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       const shocks = new Map<number, { strike: ThunderStrike; target: ThunderStrike['targets'][number]; age: number }>();
       for (const strike of thunder) {
         const age = (tick - strike.tick) / TICK_RATE;
-        if (age < 0 || age >= 1.8) continue;
+        if (age < 0 || tick >= strike.tick + THUNDER_STUN_TICKS) continue;
         for (const target of strike.targets) shocks.set(target[0], { strike, target, age });
       }
       const frameSeconds = Math.min(.05, Math.max(0, time - lastFrame));
@@ -1065,8 +1065,10 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const turn = state.heading - player.heading;
         player.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-24 * frameSeconds));
         const { view, mirror } = spriteDirection(player.heading);
-        const knockedBack = Boolean(state.flags & KNOCKBACK);
-        const moving = !knockedBack && Math.hypot(state.vx, state.vz) > .12;
+        const shock = shocks.get(i);
+        const stunned = shock && !shock.target[4];
+        const knockedBack = !stunned && Boolean(state.flags & KNOCKBACK);
+        const moving = !stunned && !knockedBack && Math.hypot(state.vx, state.vz) > .12;
         player.walkWeight += (Number(moving) - player.walkWeight) * (1 - Math.exp(-20 * frameSeconds));
         if (moving && distance < .65) {
           // Ignore small reconciliation wiggles and cap the contribution of a network correction.
@@ -1083,7 +1085,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         if ((player.flags & DASHING) && !(state.flags & DASHING)) player.brakeAt = time;
         player.flags = state.flags;
 
-        const dashing = Boolean(state.flags & DASHING);
+        const dashing = !stunned && Boolean(state.flags & DASHING);
         const impact = Math.min(1, (time - player.impactAt) / .37);
         const contact = Math.min(1, (time - player.landedAt) / .26);
         const recoil = Math.sin(impact * Math.PI * 2.6) * (1 - impact);
@@ -1103,7 +1105,8 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const impactZ = Math.cos(recoilAngle) * recoil;
         const brake = Math.min(1,(time-player.brakeAt)/.32);
         const settle = reduced || knockedBack ? 0 : Math.sin(brake*Math.PI*2)*(1-brake);
-        const lean = (dashing ? dx*.2 : 0) + recoil*Math.sin(recoilAngle)*.38 +
+        const dizzy = stunned && !reduced ? .094*Math.sin(shock.age*11) : 0;
+        const lean = dizzy + (dashing ? dx*.2 : 0) + recoil*Math.sin(recoilAngle)*.38 +
           (reduced ? 0 : settle*dx*.12+wave*player.walkWeight*.026);
         const compression = (dashing ? .04 : 0) + Math.max(0,recoil)*.12 + settle*.103;
         const bodyHeight = characterArt.height * (1 - compression);
@@ -1124,7 +1127,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const iceStatus = ice.get(i);
         const chilled = iceStatus && iceStatus[1] > tick ? iceStatus : undefined;
         const power = playerPowers?.get(i);
-        const boosted = Boolean(power && power[0] > tick && !chilled);
+        const boosted = Boolean(power && power[0] > tick && !chilled && !stunned);
         const shielded = Boolean(power && power[1] > tick);
         playerEffects.update(i, turtleX, turtleZ, player.heading, moving, dashing, boosted, shielded, time, reduceMotion.matches);
         if (dashing && !reduced) drawList.push({depth:Math.min(turtleZ,cartZ)-.02,draw:()=>
@@ -1150,8 +1153,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
           ctx.lineWidth = .085;
           ctx.stroke();
         }
-        const shock = shocks.get(i);
-        const electrocuted = shock && !shock.target[4] && shock.age < .85;
+        const electrocuted = stunned && shock.age < .85;
         const atlas = characterAtlas(characterIndex);
         drawList.push({ depth: turtleZ, draw: () => {
           const sheet = atlas.frames[view]?.h > 0 ? atlas : mochi;
@@ -1174,7 +1176,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
           }
           ctx.restore();
         } });
-        if (shock && !shock.target[4]) drawList.push({ depth: Math.max(turtleZ, cartZ) + .04, draw: () =>
+        if (stunned) drawList.push({ depth: Math.max(turtleZ, cartZ) + .04, draw: () =>
           drawShockSkeleton(ctx, bodyX, bodyY, bodyHeight, characterIndex, shock.age, reduceMotion.matches) });
         if (chilled) {
           const left = (chilled[1] - tick) / TICK_RATE;
@@ -1209,7 +1211,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const name = playerNames?.get(i)?.trim() || 'P' + (i + 1);
         const letters = Array.from(name);
         const shortName = letters.length > 20 ? letters.slice(0, 19).join('') + '…' : name;
-        tags.push({ seat: i, text: shortName + (chilled ? ' ❄' : chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - .34 });
+        tags.push({ seat: i, text: shortName + (chilled ? ' ❄' : chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - (stunned ? 1.34 : .34) });
       });
       for (const [id, owner, target, packedX, packedZ, angle, phase, phaseTick] of chickens) {
         const x = packedX / 256, z = packedZ / 256, heading = angle * Math.PI / 128;
@@ -1279,6 +1281,8 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       for (const tag of tags) {
         const start = scans.get(tag.seat);
         const local = tag.seat === seat;
+        const shock = shocks.get(tag.seat);
+        if (shock && !shock.target[4]) drawStun(ctx,tag.x,tag.y+.98,shock.age,reduced);
         const colors = ['#24614f', '#75421e', '#563b77', '#264d71', '#624810', '#763453'];
         label(local ? 'YOU' : tag.text, local ? '#123f30' : colors[tag.seat], tag.x, tag.y, local ? .31 : .29);
         if (local) {

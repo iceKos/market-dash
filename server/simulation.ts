@@ -5,9 +5,9 @@ import type { WebSocket } from 'ws';
 import { ARENAS, CHECKOUT_TICKS, FLASH_SALE_MULTIPLIER, FLASH_SALE_TICKS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, move, moveDriver, near } from '../shared/game.ts';
 import type { Arena, FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK } from '../shared/protocol.ts';
-import { ICE_SLOW_MULTIPLIER, IceMode, PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
-import type { Blast, IceWave, ThunderStrike } from '../shared/powerups.ts';
-import { collectPower, expirePowerups, scatterCart, updatePowerSpawns } from './powerups.ts';
+import { ICE_SLOW_MULTIPLIER, PowerKind, SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
+import type { Blast, IceMode, IceWave, ThunderStrike } from '../shared/powerups.ts';
+import { collectPower, expirePowerups, immobilized, scatterCart, updatePowerSpawns } from './powerups.ts';
 import type { RoomPower } from './powerups.ts';
 import type { SetupPhase } from '../shared/match-setup.ts';
 import type { Driver } from '../shared/protocol.ts';
@@ -21,7 +21,7 @@ export type Player = Driver & {
   impactEnd:number; impactDirection:number; landedEnd:number; knockbackEnd:number;
   speedUntil:number; powerShieldUntil:number; lastPowerId:number; lastPowerKind:PowerKind; powerBlocked:boolean;
   ice?:{until:number;mode:IceMode};
-  score:number; orders:number; delivered:number[]; cart:number[]; order:number[]; delivery:number; forfeited:boolean; collectAfter:number;
+  score:number; orders:number; delivered:number[]; cart:number[]; order:number[]; delivery:number; forfeited:boolean; stunUntil:number;
 };
 export type Drop = {id:number;x:number;z:number;type:number;owner:number;land:number;lock:number;end:number};
 export type Room = {
@@ -37,7 +37,7 @@ export function newPlayer(seat:number,name:string,arena=ARENAS.supermarket):Play
     flags:0,dash:0,shield:0,expires:0,inputX:0,inputZ:0,lastInput:0,seq:0,wantDash:false,dashEnd:0,hit:false,
     impactEnd:0,impactDirection:0,landedEnd:0,knockbackEnd:0,
     speedUntil:0,powerShieldUntil:0,lastPowerId:0,lastPowerKind:PowerKind.Speed,powerBlocked:false,
-    score:0,orders:0,delivered:Array(arena.goods.length).fill(0),cart:Array(arena.goods.length).fill(0),order:[...arena.orders[0]],delivery:0,forfeited:false,collectAfter:0};
+    score:0,orders:0,delivered:Array(arena.goods.length).fill(0),cart:Array(arena.goods.length).fill(0),order:[...arena.orders[0]],delivery:0,forfeited:false,stunUntil:0};
 }
 function collect(p:Player,type:number,saleTypes:readonly number[]) {
   const needed = Math.max(0, p.order[type] - p.delivered[type]);
@@ -65,9 +65,9 @@ export function step(r: Room) {
   if (r.flashSale && r.tick >= r.flashSale[1]) r.flashSale = undefined;
   const saleTypes = r.flashSale ? r.arena.shelves[r.flashSale[0]].types : [];
   const active=r.players.filter(p=>!p.forfeited);
-  const frozen = (p: Player) => p.ice?.mode === IceMode.Frozen && p.ice.until > r.tick;
+  const locked = (p: Player) => immobilized(p,r.tick);
   for (const p of active) {
-    if (frozen(p)) {
+    if (locked(p)) {
       p.wantDash = false;
       p.vx = p.vz = 0;
       continue;
@@ -102,13 +102,13 @@ export function step(r: Room) {
   }
   for(let i=0;i<active.length;i++) for(let j=i+1;j<active.length;j++){
     const a=active[i],b=active[j];
-    const aFrozen=frozen(a),bFrozen=frozen(b);
-    if(aFrozen&&bFrozen)continue;
+    const aLocked=locked(a),bLocked=locked(b);
+    if(aLocked&&bLocked)continue;
     if(driverCheckoutLane(a,r.arena)>=0||driverCheckoutLane(b,r.arena)>=0)continue;
     const dx=b.x-a.x,dz=b.z-a.z,distance=Math.hypot(dx,dz);
     if(distance>=0.96)continue;
     for(const [attacker,victim] of [[a,b],[b,a]]) if(r.tick<attacker.dashEnd&&!attacker.hit){
-      if(frozen(victim))continue;
+      if(locked(victim))continue;
       attacker.hit=true;
       attacker.landedEnd=r.tick+7;
       const direction=distance
@@ -123,8 +123,8 @@ export function step(r: Room) {
     }
     const overlap=(0.96-distance)/2;
     const ux=distance?dx/distance:1,uz=distance?dz/distance:0;
-    if(!aFrozen)move(a,-ux*overlap*(bFrozen?2:1),-uz*overlap*(bFrozen?2:1),r.arena);
-    if(!bFrozen)move(b,ux*overlap*(aFrozen?2:1),uz*overlap*(aFrozen?2:1),r.arena);
+    if(!aLocked)move(a,-ux*overlap*(bLocked?2:1),-uz*overlap*(bLocked?2:1),r.arena);
+    if(!bLocked)move(b,ux*overlap*(aLocked?2:1),uz*overlap*(aLocked?2:1),r.arena);
   }
   r.drops=r.drops.filter(d=>r.tick<d.end);
   expirePowerups(r, active);
@@ -133,7 +133,7 @@ export function step(r: Room) {
   stepChickens(r);
   for (const p of active) {
     p.flags=Number(Boolean(p.socket));
-    if(frozen(p)){
+    if(locked(p)){
       p.vx=p.vz=0;
       if(p.delivery)p.delivery++;
       continue;
@@ -143,7 +143,6 @@ export function step(r: Room) {
     if(r.tick<p.landedEnd)p.flags|=HIT_LANDED;
     if(r.tick<p.impactEnd)p.flags|=HIT_TAKEN | (p.impactDirection << HIT_DIRECTION_SHIFT);
     if(!p.socket)continue;
-    if(r.tick<p.collectAfter)continue;
     for(const [i,s] of r.arena.stock.entries()) if(r.supplies[i]<=r.tick && near(p.x,p.z,s,0.72) && collect(p,s.type,saleTypes))r.supplies[i]=r.tick+90;
     r.drops=r.drops.filter(d=>!(r.tick>=d.land&&(d.owner===p.seat||r.tick>=d.lock)&&near(p.x,p.z,d,0.72)&&collect(p,d.type,saleTypes)));
     const lane=driverCheckoutLane(p,r.arena);

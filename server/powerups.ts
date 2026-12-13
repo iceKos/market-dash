@@ -1,6 +1,6 @@
 import { launchChicken } from './chickens.ts';
 import { legal, near, onPad, TICK_RATE } from '../shared/game.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, ICE_TICKS, IceMode, PowerKind, THUNDER_EFFECT_TICKS, THUNDER_PICKUP_DELAY } from '../shared/powerups.ts';
+import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, ICE_TICKS, IceMode, PowerKind, THUNDER_STUN_TICKS } from '../shared/powerups.ts';
 import { packCart } from '../shared/protocol.ts';
 import type { PowerPickup, PowerStatus } from '../shared/powerups.ts';
 import type { Player, Room } from './simulation.ts';
@@ -18,7 +18,7 @@ export function choosePowerKind(roll: number, firstPractice = false): PowerKind 
 
 export function updatePowerSpawns(room: Room) {
   room.blasts = room.blasts.filter(([, , , tick]) => room.tick - tick < BLAST_TICKS);
-  room.thunder = room.thunder.filter(strike => room.tick - strike.tick < THUNDER_EFFECT_TICKS);
+  room.thunder = room.thunder.filter(strike => room.tick - strike.tick < THUNDER_STUN_TICKS);
   if (room.iceWave && room.tick - room.iceWave.tick >= ICE_TICKS) room.iceWave = undefined;
   if (room.tick < room.nextPowerAt || room.powerups.length >= 5) return;
 
@@ -99,8 +99,12 @@ export function expirePowerups(room: Room, players: readonly Player[]) {
   });
 }
 
+export function immobilized(player: Player, tick: number) {
+  return tick < player.stunUntil || (player.ice?.mode === IceMode.Frozen && tick < player.ice.until);
+}
+
 export function collectPower(room: Room, player: Player) {
-  if (room.tick < player.collectAfter || room.tick < (player.ice?.until ?? 0) && player.ice?.mode === IceMode.Frozen) return;
+  if (immobilized(player,room.tick)) return;
   const index = room.powerups.findIndex(power =>
     power.kind !== PowerKind.Spill && near(player.x, player.z, power, .70));
   if (index < 0) return;
@@ -136,8 +140,10 @@ export function collectPower(room: Room, player: Player) {
         // scanned goods and earned points are untouched, even at Checkout.
         target.cart.fill(0);
         target.delivery = 0;
-        target.collectAfter = room.tick + THUNDER_PICKUP_DELAY;
-        target.impactEnd = room.tick + 15;
+        target.stunUntil = room.tick + THUNDER_STUN_TICKS;
+        target.dashEnd = target.knockbackEnd = target.impactEnd = target.landedEnd = room.tick - 1;
+        target.vx = target.vz = 0;
+        target.wantDash = false;
       }
       return [target.seat, target.x, target.z, cargo, blocked] as [number, number, number, number, boolean];
     });

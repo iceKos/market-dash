@@ -206,7 +206,7 @@ async function handle(ws:WebSocket,peer:Peer,data:Buffer,isBinary:boolean) {
     const delta=(input.seq-peer.last)&65535;
     if(peer.received&&(!delta||delta>=32768))return;
     peer.received=true;peer.last=input.seq;p.seq=input.seq;
-    p.inputX=input.x;p.inputZ=input.z;p.wantDash ||= input.dash;p.lastInput=r.tick;
+    p.inputX=input.x;p.inputZ=input.z;p.wantDash ||= input.dash && r.tick>=p.stunUntil;p.lastInput=r.tick;
     return;
   }
   const msg=JSON.parse(data.toString()) as Record<string,unknown>;

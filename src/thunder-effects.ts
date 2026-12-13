@@ -136,3 +136,44 @@ export function drawShockSkeleton(ctx: CanvasRenderingContext2D, x: number, y: n
   for (const tx of [-.10, 0, .10]) { ctx.moveTo(tx, -1.25); ctx.lineTo(tx, -1.16); }
   ctx.lineWidth = .025; ctx.stroke(); ctx.restore();
 }
+
+// Keep the orbit between the ears and the nameplate. The stars are also
+// visible in a still pose for players who have reduced motion enabled.
+export function drawStun(ctx:CanvasRenderingContext2D, x:number, y:number, age:number, reduced:boolean) {
+  const turn = Math.PI*2;
+  const phase = reduced ? .45 : age*turn*1.32;
+  ctx.save();
+  ctx.translate(x,y);
+  if (!reduced) {
+    const pop = Math.min(1,age/.16);
+    const size = .55+.45*pop+.19*Math.sin(pop*Math.PI);
+    ctx.scale(size,size);
+  }
+  ctx.lineJoin='round';
+  ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.ellipse(0,0,.84,.155,0,0,turn);
+  ctx.lineWidth=.073;ctx.strokeStyle='#712e60a8';ctx.stroke();
+  ctx.lineWidth=.036;ctx.strokeStyle='#ffeb88';ctx.stroke();
+  for(let i=0;i<3;i++){
+    const a=phase+i*turn/3;
+    const depth=Math.sin(a);
+    const radius=.206+.038*depth;
+    ctx.save();
+    ctx.translate(.84*Math.cos(a),.155*depth);
+    ctx.rotate(.38*Math.sin(a*2));
+    ctx.beginPath();
+    for(let j=0;j<10;j++){
+      const angle=j*turn/10-Math.PI/2;
+      const r=j%2 ? radius*.51 : radius;
+      ctx.lineTo(Math.cos(angle)*r,Math.sin(angle)*r);
+    }
+    ctx.closePath();
+    ctx.lineWidth=.092;ctx.strokeStyle='#703050';ctx.stroke();
+    ctx.lineWidth=.043;ctx.strokeStyle='#fff9cd';ctx.stroke();
+    ctx.fillStyle='#ffca1e';ctx.fill();
+    glint(ctx,-.043,-.043,.073,'#fffce6');
+    ctx.restore();
+  }
+  ctx.restore();
+}

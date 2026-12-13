@@ -2,7 +2,7 @@ import '@fontsource-variable/outfit';
 import { market } from './scene.ts';
 import { createGameAudio } from './audio.ts';
 import { ARENAS, CHECKOUT_TICKS, stageId, TICK_RATE } from '../shared/game.ts';
-import { WALK_SPEED, SPEED_MULTIPLIER, PowerKind, CHICKEN_PHASE, CHICKEN_SPEED, ICE_SLOW_MULTIPLIER, ICE_TICKS, IceMode } from '../shared/powerups.ts';
+import { THUNDER_STUN_TICKS, WALK_SPEED, SPEED_MULTIPLIER, PowerKind, CHICKEN_PHASE, CHICKEN_SPEED, ICE_SLOW_MULTIPLIER, ICE_TICKS, IceMode } from '../shared/powerups.ts';
 import type { PowerPickup, Blast, ThunderStrike, ChickenSnapshot, IceWave, IceStatus } from '../shared/powerups.ts';
 import { packCart } from '../shared/protocol.ts';
 import { DASHING, KNOCKBACK, HIT_TAKEN, HIT_DIRECTION_SHIFT } from '../shared/protocol.ts';
@@ -95,11 +95,9 @@ function activate(kind: string) {
     audio.play('chicken'); nextDemoCluck = now + 1.2;
   }
   if (kind === 'thunder') {
-    iceWave = undefined;
-    chickenDemo = undefined;
-    player.x=12; player.z=15.3;
+    clearDemo();
     view.thunderImpact();
-    audio.play('thunder'); thunderHoldUntil = now + 1.8;
+    audio.play('thunder'); thunderHoldUntil = now + THUNDER_STUN_TICKS/TICK_RATE;
     for (let seat = 1; seat <= 5; seat++) {
       const [x, z] = [[9.8, 6], [18.1, 6], [4.5, 17], [19, 15.5], [14, 7.2]][seat - 1];
       states.set(seat, { ...player, x, z, vx: 0, vz: 0, flags: 1 }); visible.add(seat);
@@ -197,7 +195,7 @@ function frame(nowMs: number) {
   powers.set(0, [speedEnd * TICK_RATE, shieldEnd * TICK_RATE]);
   if (storm) powers.set(4, [0, thunderHoldUntil * TICK_RATE]); else powers.delete(4);
   audio.movement(!dashing && !pushed && !document.hidden ? speed : 0, boosted);
-  status.textContent = [bombAt ? detonated ? 'Spill! Pick up the goods again.' : 'Leave the pink circle!' : '', pickupAt ? 'Pickup' : '', checkoutEnd ? 'Scanning' : checkoutDoneUntil > now ? 'Checkout complete' : '', iceWave ? 'Deep Freeze · Rival 2 frozen · Rival 3 slowed by ice after shielding' : '', chickenDemo ? chickenDemo.phase === CHICKEN_PHASE.Chase ? 'Chicken on your tail!' : chickenDemo.phase === CHICKEN_PHASE.Blocked ? 'Shield blocked the chicken!' : 'Peck! Groceries stay safe.' : '', storm ? 'THUNDERSTORM! 4 carts wiped · 1 shield blocked' : '', dashing ? 'Dash' : '', boosted ? `Speed ×${SPEED_MULTIPLIER} · ${(speedEnd - now).toFixed(1)}s` : '',
+  status.textContent = [bombAt ? detonated ? 'Spill! Pick up the goods again.' : 'Leave the pink circle!' : '', pickupAt ? 'Pickup' : '', checkoutEnd ? 'Scanning' : checkoutDoneUntil > now ? 'Checkout complete' : '', iceWave ? 'Deep Freeze · Rival 2 frozen · Rival 3 slowed by ice after shielding' : '', chickenDemo ? chickenDemo.phase === CHICKEN_PHASE.Chase ? 'Chicken on your tail!' : chickenDemo.phase === CHICKEN_PHASE.Blocked ? 'Shield blocked the chicken!' : 'Peck! Groceries stay safe.' : '', storm ? '★ Stunned '+(Math.ceil((thunderHoldUntil-now)*10)/10).toFixed(1)+'s · 4 carts wiped · 1 shield blocked' : '', dashing ? 'Dash' : '', boosted ? `Speed ×${SPEED_MULTIPLIER} · ${(speedEnd - now).toFixed(1)}s` : '',
     shielded ? `Shield · ${(shieldEnd - now).toFixed(1)}s` : ''].filter(Boolean).join(' · ') || 'Choose an effect';
   const scanStart = checkoutEnd * TICK_RATE - CHECKOUT_TICKS;
   const stock = pickupAt && now<pickupAt ? 1 << demoStock() : 0;

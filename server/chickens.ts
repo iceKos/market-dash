@@ -110,7 +110,7 @@ export function stepChickens(room: Room) {
     chicken.phaseTick = room.tick; chicken.expires = room.tick + 24;
     target.lastPowerId = chicken.id; target.lastPowerKind = PowerKind.Chicken; target.powerBlocked = blocked;
     if (blocked) target.powerShieldUntil = 0;
-    else {
+    else if (room.tick >= target.stunUntil) {
       const direction = distance ? Math.atan2(target.x - chicken.x, target.z - chicken.z) : chicken.heading;
       target.vx = Math.sin(direction) * 12; target.vz = Math.cos(direction) * 12;
       target.knockbackEnd = room.tick + 9; target.impactEnd = room.tick + 10;

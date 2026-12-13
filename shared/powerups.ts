@@ -1,3 +1,5 @@
+import { TICK_RATE } from './game.ts';
+
 export const PowerKind = {
   Speed: 0,
   Shield: 1,
@@ -14,8 +16,7 @@ export const BLAST_TICKS = 22;
 export const BOMB_FUSE_SECONDS = 7;
 export const BOMB_WARNING_SECONDS = 2;
 export type Blast = [id: number, x: number, z: number, tick: number];
-export const THUNDER_EFFECT_TICKS = 54;
-export const THUNDER_PICKUP_DELAY = 24;
+export const THUNDER_STUN_TICKS = 2 * TICK_RATE;
 export type ThunderTarget = [seat: number, x: number, z: number, cargo: number, blocked: boolean];
 export type ThunderStrike = { id: number; caster: number; tick: number; targets: ThunderTarget[] };
 export const CHICKEN_SPEED = 7.2;
