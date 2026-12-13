@@ -1,6 +1,6 @@
 import { DEPTH, WIDTH, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, type Arena } from '../shared/game.ts';
 import { SCENE_TILT } from './art.ts';
-import { MATCH_MUSIC_BPM } from './audio.ts';
+import { SEOUL_BPM } from './soundtrack.ts';
 
 type Canvas = CanvasRenderingContext2D;
 const turn = Math.PI*2;
@@ -49,7 +49,7 @@ function flower(ctx: Canvas, x: number, z: number, size: number, count: number) 
 }
 
 function concertFloor(ctx: Canvas, time: number) {
-  const beat = time*MATCH_MUSIC_BPM/60;
+  const beat = time*SEOUL_BPM/60;
   const pulse = .5+.5*Math.cos(beat*Math.PI);
   const {x,z} = SEOUL_PHOTO_BOOTH;
   for (const s of [-1,1]) {
@@ -265,7 +265,7 @@ export function skyline(ctx: Canvas, stage: Arena['id'], time: number) {
     ctx.fillRect(x,-2.12,.67,1.87);
     ctx.fillRect(x+.86,-2.12,.159,1.87);
   } else {
-    const beat = time*MATCH_MUSIC_BPM/60;
+    const beat = time*SEOUL_BPM/60;
     for (let i=-3;i<=3;i++) {
       const pulse = .5+.5*Math.cos(Math.PI*beat+i);
       wash(ctx,14+i*.99,-2.34+.055*i*i,.35+pulse*.31,.37,i%2 ? '#90faff9c' : '#ffaad399');
@@ -298,7 +298,7 @@ export function stallLights(ctx: Canvas, stage: Arena['id'], index: number,
     for (let i=0;i<11;i++) {
       const px = w*(i-5)*.08;
       const py = sale ? -.12 : -h*.537;
-      const phase = sale ? time*9-i*1.2 : time*MATCH_MUSIC_BPM/60*Math.PI+i*.83;
+      const phase = sale ? time*9-i*1.2 : time*SEOUL_BPM/60*Math.PI+i*.83;
       ctx.save();
       ctx.globalAlpha *= .58+.39*Math.cos(phase);
       wash(ctx,px,py,.23,.23,sale ? '#ffbf29dd' : '#ffb8eaaf');

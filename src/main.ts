@@ -98,12 +98,13 @@ let knownThunder=new Set<number>();
 let ice: IceStatus | undefined;
 let lastIceWave = 0;
 let knownChickenPhases = new Map<number, number>();
+let currentPowers: PowerPickup[] = [];
 let currentChickens: readonly ChickenSnapshot[] = [];
 let nextChickenCluck = 0;
 let lastSoundFlags:number|undefined;
 let lastScore=0;
 let view:ReturnType<typeof market>|undefined;
-try{view=market(el('scene'));}
+try{view=market(el('scene'),audio.musicTime);}
 catch{el('notice').textContent='Your browser could not display the game.';}
 type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale;ice?:IceStatus[];iceWave?:IceWave};
 function text(id:string,value:string){el(id).textContent=value;}
@@ -124,7 +125,7 @@ function updateCharacters(picks: [number, number | null][] | undefined){
 }
 function mode(next:typeof phase){
   phase=next;
-  audio.musicMode(next);
+  audio.musicMode(next,arena.id);
   if(next==='playing')audioSettings.open=false;
   if(next!=='lobby')matchSetup.close();
   el('game').dataset.phase = next;
@@ -144,7 +145,7 @@ function resetStream(){
   neededGoods = [];
   baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
-  audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear(); knownThunder.clear(); knownChickenPhases.clear(); currentChickens = []; nextChickenCluck = 0;
+  audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear(); knownThunder.clear(); knownChickenPhases.clear(); currentChickens = []; currentPowers = []; nextChickenCluck = 0;
 }
 function connect(message:Record<string,unknown>,resume=false,requestedStage?:StageId){
   if(socket&&socket.readyState<2)return;
@@ -328,7 +329,8 @@ function updateUI(msg:UI){
   if(nextPower){
     if(nextPower[2] && nextPower[2]!==powerStatus[2]){
       if(audioSnapshotReady){
-        if((nextPower[4]&&nextPower[3]!==PowerKind.Ice)||nextPower[3]===PowerKind.Shield)audio.play('shield');
+        if(nextPower[4])audio.play('block');
+        else if(nextPower[3]===PowerKind.Shield)audio.play('shield');
         else if(nextPower[3]===PowerKind.Speed)audio.play('boost');
       }
       const art = POWER_ART[nextPower[3]];
@@ -338,7 +340,7 @@ function updateUI(msg:UI){
         art.icon + ' ' + art.label;
       powerNoticeUntil=performance.now()+2400;
     }else if(powerStatus[1]>serverTick && nextPower[1]===0){
-      if(audioSnapshotReady)audio.play('shield');
+      if(audioSnapshotReady)audio.play('block');
       powerNotice='🛡️ Shield saved your cart';
       powerNoticeUntil=performance.now()+1800;
     }
@@ -360,6 +362,7 @@ function updateUI(msg:UI){
     if (audioSnapshotReady && phase === 'playing') audio.play('freeze');
     lastIceWave = msg.iceWave.id;
   }
+  currentPowers = msg.powerups ?? [];
   currentChickens = msg.chickens ?? [];
   for (const [id, owner, target, x, z, heading, chickenPhase] of currentChickens) {
     if (knownChickenPhases.get(id) === chickenPhase || !audioSnapshotReady || phase !== 'playing') continue;
@@ -546,6 +549,7 @@ function frame(now:number){
     if(el('delivery').textContent!==checkoutText)text('delivery',checkoutText);
   }
   const ownDriver = render.get(seat);
+  if (phase==='playing' && ownDriver) audio.fuses(currentPowers,estimated,ownDriver);
   if (phase === 'playing' && ownDriver && now >= nextChickenCluck && currentChickens.some(chicken =>
     chicken[6] === CHICKEN_PHASE.Chase && Math.hypot(chicken[3] / 256 - ownDriver.x, chicken[4] / 256 - ownDriver.z) < 8)) {
     audio.play('chicken', .42); nextChickenCluck = now + 1250;

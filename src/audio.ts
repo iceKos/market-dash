@@ -1,19 +1,20 @@
-import { WALK_SPEED } from '../shared/powerups.ts';
+import { createBand, tracks, pitch, SEOUL_BPM } from './soundtrack.ts';
+import { TICK_RATE, type StageId } from '../shared/game.ts';
+import { BOMB_WARNING_SECONDS, WALK_SPEED, type PowerPickup } from '../shared/powerups.ts';
 
 export type GameSound =
-  'stage-reveal' | 'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
+  'fuse' | 'block' | 'stage-reveal' | 'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
   'chicken' | 'chicken-hit' | 'thunder' | 'freeze' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning' | 'seoul-sale';
 
-export const SEOUL_SALE_BEAT_SECONDS = .5;
+export const SEOUL_SALE_BEAT_SECONDS = 60 / SEOUL_BPM;
 const seoulSaleNotes = [74, 78, 81, 86];
 export const SEOUL_SALE_BEATS = seoulSaleNotes.length;
 
 type MusicMode = 'lobby' | 'playing' | 'finished';
-export const MATCH_MUSIC_BPM = 116;
+
 type Levels = { music: number; effects: number; muted: boolean };
 const settingsKey = 'cart-chaos-audio';
 const defaults: Levels = { music: .42, effects: .72, muted: false };
-const pitch = (note: number) => 440 * 2 ** ((note - 69) / 12);
 
 function volume(value: unknown, fallback: number) {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
@@ -32,8 +33,7 @@ function savedLevels(): Levels {
   }
 }
 
-// Original loop. Notes are MIDI pitches so the accompaniment can change
-// tempo with the match without downloading or decoding audio assets.
+// Keep the familiar title theme in the lobby and at the results screen.
 const score = [
   { bass: 48, chord: [60,64,67], melody: [72,0,76,79,0,76,74,0] },
   { bass: 45, chord: [57,60,64], melody: [72,0,69,72,76,0,74,0] },
@@ -45,14 +45,27 @@ const score = [
   { bass: 43, chord: [55,59,62], melody: [71,74,77,0,74,71,67,0] },
 ];
 
+// The last second has four ticks, the preceding one has two. Don't replay
+// warnings if a snapshot stalls or a tab is brought back to the foreground.
+export function fusePhase(seconds: number) {
+  return seconds<=0 || seconds>BOMB_WARNING_SECONDS ? 0 :
+    seconds>1 ? 4+Math.ceil((seconds-1)*2) : Math.ceil(seconds*4);
+}
+
 export function createGameAudio() {
+  let fuseId = -1, lastPhase = 0;
   let levels = savedLevels();
+  let previewPaused=false;
   let context: AudioContext | undefined;
   let music: GainNode | undefined;
   let effects: GainNode | undefined;
   let master: GainNode | undefined;
   let noiseBuffer: AudioBuffer | undefined;
   let mode: MusicMode = 'lobby';
+  let stage: StageId = 'supermarket';
+  let band: ReturnType<typeof createBand> | undefined;
+  let backing: GainNode | undefined;
+  let beatOrigin = 0;
   let nextBeat = 0;
   let step = 0;
   let movementSpeed = 0;
@@ -64,7 +77,7 @@ export function createGameAudio() {
     if (!context || !music || !effects || !master) return;
     const t = context.currentTime;
     master.gain.setTargetAtTime(levels.muted || document.hidden ? 0 : .82, t, .035);
-    music.gain.setTargetAtTime(levels.music * .44, t, .065);
+    music.gain.setTargetAtTime(previewPaused ? 0 : levels.music * .44, t, .065);
     effects.gain.setTargetAtTime(levels.effects, t, .025);
   }
 
@@ -109,9 +122,16 @@ export function createGameAudio() {
     if (!context || !music || context.state !== 'running' || document.hidden || levels.muted || !levels.music) return;
     const now = context.currentTime;
     if (nextBeat < now) nextBeat = now + .05;
-    const speed = mode === 'playing' ? MATCH_MUSIC_BPM : mode === 'finished' ? 88 : 98;
+    const speed = mode === 'playing' ? tracks[stage].bpm : mode === 'finished' ? 88 : 98;
     const beat = 30 / speed;
     while (nextBeat < now + .14) {
+      if (mode === 'playing') {
+        beatOrigin = nextBeat-step*beat;
+        band?.(stage, step, nextBeat);
+        step++;
+        nextBeat += beat;
+        continue;
+      }
       const eighth = step % 8;
       const bar = score[Math.floor(step / 8)];
       if (bar.melody[eighth]) {
@@ -125,11 +145,6 @@ export function createGameAudio() {
       }
       if (eighth === 2 || eighth === 6) {
         bar.chord.forEach((note, i) => tone(music!, nextBeat + i * .013, pitch(note), beat * 1.2, .042, 'triangle'));
-      }
-      if (mode === 'playing' && eighth % 2 === 0) {
-        noise(music, nextBeat, .035, 4200, .030, 'highpass');
-        if (eighth === 0 || eighth === 4) tone(music, nextBeat, 110, .11, .095, 'sine', 53);
-        else noise(music, nextBeat, .073, 1450, .036, 'bandpass');
       }
       step = (step + 1) % (score.length * 8);
       nextBeat += beat;
@@ -173,7 +188,12 @@ export function createGameAudio() {
       const limiter = context.createDynamicsCompressor();
       limiter.threshold.value = -12;
       limiter.ratio.value = 5;
-      music.connect(master);
+      backing = context.createGain();
+      music.connect(backing).connect(master);
+      const instruments = context.createGain();
+      instruments.gain.value = 1.52;
+      instruments.connect(music);
+      band = createBand(context,instruments,noise);
       effects.connect(master);
       master.connect(limiter).connect(context.destination);
       applyLevels();
@@ -191,7 +211,23 @@ export function createGameAudio() {
       tone(bus,t+offset,from,duration,gain*strength,wave,to);
     const notes = (pitches: number[], gap: number, gain: number) =>
       pitches.forEach((note,i) => blip(pitch(note),.19,gain,'triangle',pitch(note),i*gap));
+    // Briefly make room in the mix for an impact. Keep the player's slider intact.
+    if (backing && strength>.45 && ['thunder','freeze','spill','chicken-hit','block','checkout'].includes(sound)) {
+      const level = backing.gain;
+      level.cancelScheduledValues(t);
+      level.setTargetAtTime(.48,t,.022);
+      level.setTargetAtTime(1,t+.19,.14);
+    }
     switch (sound) {
+      case 'fuse':
+        blip(890,.073,.14,'triangle',680);
+        noise(bus,t,.047,3600,.10*strength,'bandpass');
+        break;
+      case 'block':
+        blip(880,.28,.14,'sine',330);
+        blip(1320,.32,.08,'sine',660,.03);
+        noise(bus,t,.18,4500,.075*strength,'highpass');
+        break;
       case 'click': blip(650,.065,.12,'triangle',430); break;
       case 'select': notes([72,79],.058,.13); break;
       case 'stage-reveal':
@@ -210,6 +246,8 @@ export function createGameAudio() {
         blip(190,.19,.14,'triangle',620);
         break;
       case 'chicken':
+        blip(375,.09,.065,'sine',680,.22);
+        blip(650,.07,.066,'triangle',480,.29);
         blip(520,.055,.13,'triangle',280);
         blip(610,.065,.12,'triangle',310,.075);
         blip(465,.09,.10,'triangle',240,.16);
@@ -223,6 +261,8 @@ export function createGameAudio() {
       case 'thunder':
         noise(bus,t,.72,560,.32*strength,'lowpass');
         noise(bus,t,.15,2800,.15*strength,'highpass');
+        noise(bus,t+.14,.83,290,.35*strength,'lowpass');
+        blip(105,.67,.14,'triangle',42,.17);
         blip(78,.75,.26,'sine',28);
         blip(1600,.17,.075,'sawtooth',180,.015);
         break;
@@ -230,6 +270,7 @@ export function createGameAudio() {
         noise(bus,t,.52,2100,.21*strength,'bandpass');
         blip(240,.38,.21,'sine',74);
         notes([88,83,78],.055,.13);
+        [90,95,100,102].forEach((n,i)=>blip(pitch(n),.63,.061,'sine',pitch(n),.15+i*.075));
         break;
       case 'hit':
         noise(bus,t,.12,780,.23*strength,'lowpass');
@@ -238,12 +279,16 @@ export function createGameAudio() {
       case 'spill':
         noise(bus,t,.38,850,.31*strength,'lowpass');
         blip(116,.38,.28,'sine',36);
+        noise(bus,t+.05,.29,2200,.135*strength,'bandpass');
+        [580,420,720].forEach((f,i)=>blip(f,.11,.095,'sine',f*1.7,.105+i*.055));
         blip(460,.14,.09,'triangle',165,.035);
         break;
       case 'boost':
         notes([74,78,81],.053,.13);
         noise(bus,t,.25,2500,.10*strength,'highpass');
-        blip(240,.22,.07,'sawtooth',1350);
+        blip(240,.27,.082,'triangle',1350);
+        blip(480,.19,.06,'triangle',1680,.11);
+        noise(bus,t+.09,.35,940,.16*strength,'bandpass');
         break;
       case 'seoul-sale':
         // A short original synth cue. Use the elapsed match time to align
@@ -258,7 +303,12 @@ export function createGameAudio() {
           noise(bus, t + start, .07, 3200, .07 * strength, 'highpass');
         });
         break;
-      case 'shield': notes([76,83,88],.053,.12); break;
+      case 'shield':
+        blip(215,.25,.13,'sine',630);
+        notes([76,83,88],.053,.12);
+        blip(1318,.62,.09,'sine',1324,.105);
+        blip(1976,.51,.04,'sine',1976,.18);
+        break;
       case 'scan':
         blip(1480,.063,.18,'sine',1480);
         blip(1980,.075,.15,'sine',1980,.075);
@@ -275,6 +325,18 @@ export function createGameAudio() {
   document.addEventListener('visibilitychange', applyLevels);
   return {
     unlock, play,
+    fuses(items: readonly PowerPickup[], tick:number, driver:{x:number;z:number}) {
+      let nearest=6, id=-1, phase=0;
+      for (const [key,x,z,,end] of items) {
+        if (end===undefined) continue;
+        const next=fusePhase((end-tick)/TICK_RATE);
+        const distance=Math.hypot(driver.x-x,driver.z-z);
+        if (next && distance<nearest) { nearest=distance; id=key; phase=next; }
+      }
+      if (phase && (id!==fuseId || phase<lastPhase)) play('fuse',1-nearest/7);
+      lastPhase=id===fuseId ? Math.min(phase,lastPhase) : phase;
+      fuseId=id;
+    },
     movement(speed: number, boosted = false) {
       const nextSpeed = speed > .3 ? speed : 0;
       const nextBoost = nextSpeed > 0 && boosted;
@@ -286,11 +348,26 @@ export function createGameAudio() {
       footstep = 0;
       scheduleMovement();
     },
-    musicMode(next: MusicMode) {
-      if (mode === next) return;
+    musicMode(next: MusicMode, nextStage: StageId = stage) {
+      if (mode===next && stage===nextStage) return;
+      stage = nextStage;
       mode = next;
       step = 0;
+      nextBeat = 0;
+      fuseId = -1;
+      beatOrigin = context?.currentTime ?? 0;
+      scheduleMusic();
     },
+    musicTime(fallback: number) {
+      return mode==='playing' && context?.state==='running' && !levels.muted && levels.music
+        ? Math.max(0,context.currentTime-beatOrigin) : fallback;
+    },
+    previewMusic(on:boolean) {
+      previewPaused=!on;
+      if (on) levels={...levels, muted:false, music:levels.music || defaults.music};
+      applyLevels();
+    },
+    get musicEnabled() { return !previewPaused && !levels.muted && levels.music>0; },
     get preferences() { return { ...levels }; },
     setPreferences(next: Levels) {
       levels = next;

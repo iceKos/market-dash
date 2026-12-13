@@ -1,8 +1,10 @@
+import { itemLight, fuseRing, spillBurst } from './item-effects.ts';
 import { atmosphere, skyline, stallLights } from './atmosphere.ts';
 import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } from './market-motion.ts';
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
-import { MATCH_MUSIC_BPM, SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
-import { drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
+import { SEOUL_BPM } from './soundtrack.ts';
+import { SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
+import { drawStormCast, drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
 import { drawIceCoat, drawIceWave } from './ice-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
@@ -45,7 +47,7 @@ const seoulEdgeProps = [
   { frame: 0, x: 24.65, z: 21.93, w: 1.48, d: .24, height: .66 },
 ];
 
-export function market(container: HTMLElement) {
+export function market(container: HTMLElement, musicTime = (time:number) => time) {
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Canvas 2D is unavailable');
@@ -396,7 +398,7 @@ export function market(container: HTMLElement) {
     if (!flashSale || tick >= flashSale[1]) {
       const dancers = stageAtlases.dancers;
       if (dancers?.frames.length) {
-        const beat = reduceMotion.matches ? 0 : time * MATCH_MUSIC_BPM / 60;
+        const beat = reduceMotion.matches ? 0 : time * SEOUL_BPM / 60;
         const count = Math.floor(beat) % seoulDanceSteps.length;
         const step = seoulDanceSteps[count];
         const nextStep = seoulDanceSteps[(count + 1) % seoulDanceSteps.length];
@@ -671,7 +673,7 @@ export function market(container: HTMLElement) {
         { ...cartPosition(own, arena), width: 1.2 },
       ] : [];
       const reduced = reduceMotion.matches;
-      const sceneTime = reduced ? 0 : time;
+      const sceneTime = reduced ? 0 : arena.id==='seoul-pop-market' ? musicTime(time) : time;
       const night = arena.id === 'night-market';
       const japanese = arena.id === 'japanese-market';
       const seoul = arena.id === 'seoul-pop-market';
@@ -699,7 +701,7 @@ export function market(container: HTMLElement) {
       if (festival && backdrop?.naturalWidth) skyline(ctx,arena.id,sceneTime);
       if (night) nightFloor();
       else if (japanese) japaneseFloor(time);
-      else if (seoul) seoulFloor(time, tick, salePulse);
+      else if (seoul) seoulFloor(sceneTime, tick, salePulse);
       else {
       ground('#699482', 14, 11.27, WIDTH + .45, DEPTH + .85);
       ground('#a2b7a3', 14, 11.10, WIDTH + .25, DEPTH + .3);
@@ -799,6 +801,7 @@ export function market(container: HTMLElement) {
         const age = Math.max(0,(tick-started)/BLAST_TICKS);
         if (age >= 1) continue;
         drawBlast(x,z,age);
+        if (!reduced) spillBurst(ctx,x,z*tilt,age);
         drawList.push({ depth: z, draw: () => impactBurst(x,z * tilt - .25,age,'#fff0a1') });
       }
       const orderBox = wide && neededGoods ? receipt?.getBoundingClientRect() : undefined;
@@ -971,11 +974,11 @@ export function market(container: HTMLElement) {
 
       for (const [id, x, z, kind, detonateAt] of powerups) {
         const art = POWER_ART[kind];
-        const pulse = Math.sin(time * 4 + id);
+        const pulse = reduced ? 0 : Math.sin(time * 4 + id);
         const y = z * tilt;
         const seconds = detonateAt === undefined ? undefined : Math.max(0, (detonateAt - tick) / TICK_RATE);
         const warning = seconds !== undefined && seconds <= BOMB_WARNING_SECONDS;
-        const pulseLight = warning && !reduceMotion.matches ? .5 + .5 * Math.cos(seconds * Math.PI * 4) : 0;
+        const pulseLight = warning && !reduceMotion.matches ? .5 + .5 * Math.cos(seconds * Math.PI * (seconds>1 ? 4 : 8)) : 0;
         if (seconds !== undefined) {
           ctx.save();
           ctx.fillStyle = `rgba(224,69,115,${warning ? .13 + pulseLight * .08 : .06})`;
@@ -989,12 +992,9 @@ export function market(container: HTMLElement) {
           ctx.restore();
         }
         shadow(x, z, 1.14 + pulse * .10, 1, .19);
-        ctx.strokeStyle = art.color;
-        ctx.lineWidth = .054;
-        ctx.beginPath();
-        ctx.ellipse(x, y, .55 + pulse * .05, .29 + pulse * .024, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        if (warning) fuseRing(ctx,x,y,seconds/BOMB_WARNING_SECONDS,pulseLight);
         drawList.push({ depth: z, draw: () => {
+          itemLight(ctx,x,y,kind,time+id,reduced);
           if (kind === PowerKind.Thunder) sprite(thunderPickup, 0, x, y - .14 - (reduceMotion.matches ? 0 : pulse * .04), 1.10);
           else if (kind === PowerKind.Chicken) drawChickenPickup(ctx, chicken, x, y - .14, time, reduceMotion.matches);
           else {
@@ -1123,7 +1123,7 @@ export function market(container: HTMLElement) {
         if (boosted) drawList.push({ depth: Math.min(turtleZ, cartZ) - .005, draw: () =>
           playerEffects.speed(ctx, i, bodyX, bodyY, time, moving, reduceMotion.matches) });
         const domeX = x + dx * .08, domeY = (z + dz * .08) * tilt;
-        if (shielded) {
+        if (shielded || (!reduced && playerEffects.breaking(i,time))) {
           drawList.push({ depth: Math.min(turtleZ, cartZ) - .01, draw: () =>
             playerEffects.shield(ctx, i, domeX, domeY, characterArt.height, time, false, reduceMotion.matches) });
           drawList.push({ depth: Math.max(turtleZ, cartZ) + .02, draw: () =>
@@ -1220,6 +1220,10 @@ export function market(container: HTMLElement) {
       }
       const newestStorm = thunder.at(-1);
       if (newestStorm) drawStormShade(ctx, WIDTH, DEPTH, (tick - newestStorm.tick) / TICK_RATE, reduceMotion.matches);
+      for (const strike of thunder) {
+        const caster=states.get(strike.caster);
+        if (caster) drawStormCast(ctx,caster.x,caster.z*tilt,(tick-strike.tick)/TICK_RATE,reduced);
+      }
       if (iceWave) drawIceWave(ctx, iceWave.x, iceWave.z * tilt, tilt, (tick - iceWave.tick) / TICK_RATE, reduceMotion.matches);
       playerEffects.dust(ctx, time, (depth, draw) => drawList.push({ depth, draw }));
       drawList.sort((a, b) => a.depth - b.depth);

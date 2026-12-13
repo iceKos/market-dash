@@ -1,3 +1,4 @@
+import { glint } from './item-effects.ts';
 import { SCENE_TILT } from './art.ts';
 
 const tilt = SCENE_TILT;
@@ -8,6 +9,29 @@ export function drawStormShade(ctx: CanvasRenderingContext2D, width: number, dep
   if (!fade) return;
   ctx.save(); ctx.fillStyle = `rgba(27,19,61,${fade * (reduced ? .10 : .24)})`;
   ctx.fillRect(-1, -6, width + 2, depth * tilt + 7); ctx.restore();
+}
+
+// Give the caster a rising violet corona, even in solo with no targets.
+export function drawStormCast(ctx:CanvasRenderingContext2D,x:number,y:number,age:number,reduced:boolean) {
+  if(age<0 || age>=1.02) return;
+  ctx.save();ctx.translate(x,y);
+  const t=reduced ? .36 : age/1.02;
+  ctx.globalAlpha=Math.min(1,(1-age/1.02)*2);
+  const r=1.04+.57*t;
+  const aura=ctx.createRadialGradient(0,-.63,.51,0,-.63,r);
+  aura.addColorStop(0,'#b584ff00');aura.addColorStop(.63,'#9a57f4ae');aura.addColorStop(1,'#af84ff00');
+  ctx.fillStyle=aura;ctx.fillRect(-r,-.63-r,r*2,r*2);
+  ctx.lineJoin='round';
+  for (const side of [-1,1]) {
+    const h=1.56+t*.71;
+    ctx.beginPath();
+    ctx.moveTo(.64*side,.05);
+    ctx.lineTo(side*r,-h*.49);ctx.lineTo(side*r*.74,-h*.46);ctx.lineTo(side*r*1.08,-h);
+    ctx.lineWidth=.15;ctx.strokeStyle='#9041da';ctx.stroke();
+    ctx.lineWidth=.061;ctx.strokeStyle='#ffeb89';ctx.stroke();
+    glint(ctx,side*r*1.08,-h,.20);
+  }
+  ctx.restore();
 }
 
 export function drawThunderStrike(ctx: CanvasRenderingContext2D, x: number, y: number, age: number, seed: number,
@@ -31,6 +55,9 @@ export function drawThunderStrike(ctx: CanvasRenderingContext2D, x: number, y: n
       }
     };
     ctx.globalAlpha = strikeFade * (reduced ? .55 : 1);
+    if (!reduced) {
+      bolt(); ctx.strokeStyle = '#8e54fc45'; ctx.lineWidth = .74; ctx.stroke();
+    }
     bolt(); ctx.strokeStyle = '#b692ff65'; ctx.lineWidth = .40; ctx.stroke();
     bolt(); ctx.strokeStyle = blocked ? '#87edff' : '#ffc966'; ctx.lineWidth = .16; ctx.stroke();
     bolt(); ctx.strokeStyle = '#fffce7'; ctx.lineWidth = .050; ctx.stroke();
@@ -47,7 +74,11 @@ export function drawThunderStrike(ctx: CanvasRenderingContext2D, x: number, y: n
     const angle = i * Math.PI / 6 + seed;
     const r = .35 + age * (1.25 + noise(i + seed));
     const px = Math.cos(angle) * r, py = Math.sin(angle) * r * tilt - .25 - age * .4;
-    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(angle) * .13, py - .13);
+    if (i%3===0) glint(ctx,px,py,.16*fade);
+    ctx.beginPath(); ctx.moveTo(px, py);
+    ctx.lineTo(px + Math.cos(angle)*.13,py-.17);
+    ctx.lineTo(px + Math.cos(angle)*.02,py-.13);
+    ctx.lineTo(px + Math.cos(angle)*.28,py-.40);
     ctx.strokeStyle = blocked ? '#c4fbff' : '#ffe9ac'; ctx.lineWidth = .035; ctx.stroke();
   }
   ctx.restore();

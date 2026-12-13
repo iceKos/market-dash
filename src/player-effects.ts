@@ -1,9 +1,10 @@
+import { glint, shieldFacets } from './item-effects.ts';
 import { SCENE_TILT } from './art.ts';
 
 type Queue = (depth: number, draw: () => void) => void;
 type Dust = { x: number; z: number; vx: number; vz: number; born: number; life: number; size: number };
 type Trail = { x: number; z: number; at: number };
-type Track = { heading: number; dash: boolean; shield: boolean; emitted: number; sampled: number; shieldAt: number; trail: Trail[] };
+type Track = { dash: boolean; shield: boolean; shieldBreak: number; boostAt: number; boosted: boolean; emitted: number; sampled: number; shieldAt: number; trail: Trail[] };
 const tilt = SCENE_TILT;
 
 export function createPlayerEffects() {
@@ -12,7 +13,7 @@ export function createPlayerEffects() {
   function track(seat: number) {
     let state = tracks.get(seat);
     if (!state) {
-      state = { heading: 0, dash: false, shield: false, emitted: -Infinity, sampled: -Infinity, shieldAt: -Infinity, trail: [] };
+      state = { dash: false, shield: false, shieldBreak: -Infinity, boostAt: -Infinity, boosted: false, emitted: -Infinity, sampled: -Infinity, shieldAt: -Infinity, trail: [] };
       tracks.set(seat, state);
     }
     return state;
@@ -34,14 +35,16 @@ export function createPlayerEffects() {
     update(seat: number, x: number, z: number, heading: number, moving: boolean, dashing: boolean,
       boosted: boolean, shielded: boolean, now: number, reduced: boolean) {
       const state = track(seat);
-      state.heading = heading;
       if (dashing && !state.dash) puffs(x, z, heading, now, reduced ? 4 : 20);
       if (dashing && now - state.emitted >= (reduced ? .14 : .025)) {
         puffs(x, z, heading, now, reduced ? 1 : 4); state.emitted = now;
       }
       state.dash = dashing;
       if (shielded && !state.shield) state.shieldAt = now;
+      if (state.shield && !shielded) state.shieldBreak = now;
       state.shield = shielded;
+      if (boosted && !state.boosted) state.boostAt = now;
+      state.boosted = boosted;
       if (boosted && moving && !reduced && now - state.sampled >= .035) {
         const previous = state.trail.at(-1);
         if (previous && Math.hypot(previous.x - x, previous.z - z) > 2) state.trail = [];
@@ -50,6 +53,7 @@ export function createPlayerEffects() {
       state.trail = state.trail.filter(point => now - point.at < .30).slice(-10);
       if (!boosted) state.trail = [];
     },
+    breaking(seat:number, now:number) { return now-track(seat).shieldBreak < .48; },
     dust(ctx: CanvasRenderingContext2D, now: number, queue: Queue) {
       dust = dust.filter(puff => now - puff.born < puff.life);
       for (const puff of dust) {
@@ -70,54 +74,51 @@ export function createPlayerEffects() {
     speed(ctx: CanvasRenderingContext2D, seat: number, x: number, y: number, now: number, moving: boolean, reduced: boolean) {
       const state = track(seat);
       ctx.save();
-      // Keep the face and silhouette clean. The buff reads as motion, with a
-      // small ground glow when standing rather than lightning icons on the body.
-      ctx.translate(x, y);
-      ctx.scale(1, tilt);
-      const glow = ctx.createRadialGradient(0, 0, .08, 0, 0, .72);
-      glow.addColorStop(0, '#ffd56824'); glow.addColorStop(1, '#ffb52800');
-      ctx.fillStyle = glow; ctx.fillRect(-.75, -.75, 1.5, 1.5);
+      ctx.translate(x,y);
+      ctx.scale(1,tilt);
+      const glow = ctx.createRadialGradient(0,0,.08,0,0,.93);
+      glow.addColorStop(0,'#dcff92b0'); glow.addColorStop(1,'#7eff3200');
+      ctx.fillStyle=glow;ctx.fillRect(-1,-1,2,2);
+      const t=Math.min(1,(now-state.boostAt)/.4);
+      if (!reduced && t<1) {
+        ctx.globalAlpha=1-t;
+        ctx.lineWidth=.13*(1-t)+.03;
+        ctx.strokeStyle='#baff62';ctx.beginPath();ctx.arc(0,0,.46+1.24*t,0,Math.PI*2);ctx.stroke();
+      }
       ctx.restore();
       if (!moving || reduced) return;
-
-      ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      const dx = Math.sin(state.heading), dy = Math.cos(state.heading) * tilt;
-      const trail = state.trail;
-      // Fine electrical filaments follow the actual path and fade with age.
-      // Drawing each short segment separately avoids a solid rope-like outline.
-      for (let ribbon = 0; ribbon < 3; ribbon++) {
-        const lift = .22 + ribbon * .36;
-        for (let i = 1; i < trail.length; i++) {
-          const a = trail[i - 1], b = trail[i];
-          const alpha = Math.max(0, 1 - (now - b.at) / .30) * (.65 - ribbon * .10);
-          const jitterA = Math.sin((i - 1) * 2.6 + now * 13 + ribbon * 2) * .035;
-          const jitterB = Math.sin(i * 2.6 + now * 13 + ribbon * 2) * .035;
-          const ax = a.x - dx * .22, ay = a.z * tilt - lift + jitterA;
-          const bx = b.x - dx * .22, by = b.z * tilt - lift + jitterB;
-          ctx.globalAlpha = alpha;
-          ctx.beginPath(); ctx.moveTo(ax, ay);
-          ctx.lineTo((ax + bx) / 2, (ay + by) / 2 + (i % 2 ? .035 : -.035));
-          ctx.lineTo(bx, by);
-          ctx.strokeStyle = '#f5ad32'; ctx.lineWidth = .075; ctx.stroke();
-          ctx.strokeStyle = '#fff3ba'; ctx.lineWidth = .024; ctx.stroke();
+      const trail=state.trail;
+      ctx.save();ctx.lineCap='round';
+      // Offset perpendicular to each path segment so the ribbons turn with the cart.
+      for (let i=1;i<trail.length;i++) {
+        const a=trail[i-1], b=trail[i];
+        const dx=b.x-a.x, dy=(b.z-a.z)*tilt, length=Math.hypot(dx,dy);
+        if (length<.001) continue;
+        const life=1-(now-b.at)/.30;
+        ctx.globalAlpha=life*.92;
+        for (const side of [-1,0,1]) {
+          const offset=side*(.42+.22*(1-life));
+          const ox=-dy/length*offset, oy=dx/length*offset-.53;
+          ctx.beginPath();ctx.moveTo(a.x+ox,a.z*tilt+oy);ctx.lineTo(b.x+ox,b.z*tilt+oy);
+          ctx.lineWidth=life*(side===0 ? .23 : .12);
+          ctx.strokeStyle=side===0 ? '#59dc56' : '#bcff3a';ctx.stroke();
+          ctx.lineWidth=life*.048;ctx.strokeStyle='#f8fff0';ctx.stroke();
+          if (side && i%3===0) glint(ctx,a.x+ox*1.42,a.z*tilt+oy+side*.15,.11*life);
         }
-      }
-      // Short tapered speed streaks leave the heels; no large stationary bolts.
-      for (let i = 0; i < 3; i++) {
-        const cycle = (now * 3.4 + i / 3) % 1;
-        const distance = .35 + cycle * .9;
-        const px = x - dx * distance, py = y - dy * distance - .18 - i * .22;
-        ctx.globalAlpha = Math.sin(cycle * Math.PI) * .65;
-        ctx.strokeStyle = i === 1 ? '#fff2b7' : '#f6bb48';
-        ctx.lineWidth = .025 + (1 - cycle) * .015;
-        ctx.beginPath(); ctx.moveTo(px, py);
-        ctx.lineTo(px - dx * (.2 + cycle * .45), py - dy * (.2 + cycle * .45)); ctx.stroke();
       }
       ctx.restore();
     },
     shield(ctx: CanvasRenderingContext2D, seat: number, x: number, y: number, height: number,
       now: number, front: boolean, reduced: boolean) {
       const state = track(seat);
+      if (!state.shield) {
+        if (!reduced && front) {
+          ctx.save(); ctx.translate(x,y-height*.53);
+          shieldFacets(ctx,1.20,(height+.52)/2,now-state.shieldBreak,true);
+          ctx.restore();
+        }
+        return;
+      }
       const age = Math.max(0, now - state.shieldAt);
       const arrival = Math.min(1, age / .32);
       const eased = 1 - (1 - arrival) ** 3;
@@ -139,11 +140,16 @@ export function createPlayerEffects() {
         glass.addColorStop(0, '#d9ffff03'); glass.addColorStop(.65, '#82e7f411'); glass.addColorStop(1, '#64cde93b');
         bubble(); ctx.fillStyle = glass; ctx.fill();
       } else {
+        if (!reduced) {
+          ctx.save();ctx.translate(0,centerY);
+          shieldFacets(ctx,radius,radiusY,age,false);
+          ctx.restore();
+        }
         const edge = ctx.createLinearGradient(-radius, centerY - radiusY, radius, centerY + radiusY);
         edge.addColorStop(0, '#f0ffffdb'); edge.addColorStop(.32, '#b7f5ff99');
         edge.addColorStop(.68, '#6bc8e24d'); edge.addColorStop(1, '#b7f8e6b3');
-        bubble(); ctx.strokeStyle = '#7ddfe619'; ctx.lineWidth = .12; ctx.stroke();
-        ctx.strokeStyle = edge; ctx.lineWidth = .033; ctx.stroke();
+        bubble(); ctx.strokeStyle = '#38dfc569'; ctx.lineWidth = .105; ctx.stroke();
+        ctx.strokeStyle = edge; ctx.lineWidth = .048; ctx.stroke();
         ctx.lineCap = 'round';
         // Two short reflections suggest glass without drawing across the face.
         ctx.beginPath(); ctx.ellipse(0, centerY, radius * .86, radiusY * .86, 0, Math.PI * 1.06, Math.PI * 1.37);
