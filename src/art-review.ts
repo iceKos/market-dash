@@ -1,3 +1,5 @@
+import { drawStun } from './thunder-effects.ts';
+import { stunPose } from './stun-face.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { CART_OFFSET } from '../shared/game.ts';
 import { CHARACTER_ART, CART_ART, COMMON_ART, SCENE_TILT } from './art.ts';
@@ -10,18 +12,19 @@ export async function openArtReview() {
   panel.setAttribute('aria-label', 'Sprite art review');
   panel.style.cssText = 'position:fixed;inset:0;z-index:1000;background:#fff9ed;color:#183e34;overflow:auto;padding:20px;pointer-events:auto';
   panel.innerHTML = `<h1 style="font-size:24px">Sprite art review</h1>
-    <p>Foot anchors · cart alignment · 8 directions · 3 poses per character</p>
+    <p>Foot anchors · cart alignment · 8 directions · 4 poses per character</p>
     <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:14px 0">
-      <label>Pose <select aria-label="Review pose"><option value="walk">Walk cycle</option><option value="0">Idle</option><option value="1">Step 1</option><option value="2">Step 2</option></select></label>
+      <label>Pose <select aria-label="Review pose"><option value="walk">Walk cycle</option><option value="0">Idle</option><option value="1">Step 1</option><option value="2">Step 2</option><option value="stun">Stunned</option><option value="faces">Stunned · close-up</option></select></label>
       <label>Background <select aria-label="Review background"><option value="light">Light</option><option value="night">Night</option></select></label>
       <a href="${location.pathname}">Back to game</a>
     </div><p role="status">Loading sprite sheets…</p>`;
   const canvas = document.createElement('canvas');
-  canvas.width = 1120; canvas.height = 9 * 165 + 35;
-  canvas.style.cssText = 'display:block;width:1120px;max-width:none;height:auto;margin-top:12px';
+  canvas.style.cssText = 'display:block;height:auto;margin-top:12px';
   panel.append(canvas); document.body.append(panel);
   const status = panel.querySelector<HTMLElement>('[role=status]')!;
   const pose = panel.querySelector<HTMLSelectElement>('[aria-label="Review pose"]')!;
+  const requested = new URLSearchParams(location.search).get('artReview');
+  if (requested === 'stun' || requested === 'faces') pose.value = requested;
   const background = panel.querySelector<HTMLSelectElement>('[aria-label="Review background"]')!;
   const ctx = canvas.getContext('2d')!;
   const atlases = CHARACTER_ART.map(art => loadAtlas(art.atlas));
@@ -41,10 +44,38 @@ export async function openArtReview() {
   function render(now: number) {
     if (!panel.isConnected) return;
     const dark = background.value === 'night';
+    const closeUp = pose.value === 'faces';
+    const width = closeUp ? 780 : 1120;
+    if (canvas.width !== width) {
+      canvas.width = width;
+      canvas.height = closeUp ? Math.ceil(atlases.length / 3) * 292 : atlases.length * 165 + 35;
+      canvas.style.maxWidth = closeUp ? '100%' : 'none';
+    }
     ctx.fillStyle = dark ? '#25233f' : '#e5ecd9'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.font = '12px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = dark ? '#fff5d9' : '#183e34';
+    if (closeUp) {
+      ctx.font = 'bold 18px system-ui';
+      atlases.forEach((atlas, i) => {
+        const x = 130 + (i % 3) * 260, base = 250 + Math.floor(i / 3) * 292;
+        const age = now / 1000 + i * .23;
+        ctx.fillStyle = dark ? '#3a3554' : '#fff9ed';
+        ctx.beginPath(); ctx.roundRect(x - 123, base - 243, 246, 278, 24); ctx.fill();
+        ctx.fillStyle = '#29143728';
+        ctx.beginPath(); ctx.ellipse(x, base - 3, 54, 8, 0, 0, Math.PI * 2); ctx.fill();
+        const lean = reducedMotion.matches ? 0 : .094 * Math.sin(age * 11);
+        drawSprite(ctx, stunPose(atlas, i, 0), 0, x, base, 171, undefined, false, lean);
+        ctx.save(); ctx.translate(x, base - 207); ctx.scale(83, 83);
+        drawStun(ctx, 0, 0, age, reducedMotion.matches);
+        ctx.restore();
+        ctx.fillStyle = dark ? '#fff5d9' : '#183e34';
+        ctx.fillText(CHARACTERS[i].name, x, base + 24);
+      });
+      requestAnimationFrame(render);
+      return;
+    }
     directions.forEach((name, index) => ctx.fillText(name, 155 + index * 125, 22));
-    const row = pose.value === 'walk' ? reducedMotion.matches ? 0 : Math.floor(now / 180) % 3 : Number(pose.value);
+    const stunned = pose.value === 'stun';
+    const row = stunned ? 0 : pose.value === 'walk' ? reducedMotion.matches ? 0 : Math.floor(now / 180) % 3 : Number(pose.value);
     for (let i = 0; i < atlases.length; i++) {
       const atlas = atlases[i], art = CHARACTER_ART[i];
       const base = 155 + i * 165;
@@ -60,7 +91,7 @@ export async function openArtReview() {
         const bodyY = base - dz * art.driverOffset * 46 * SCENE_TILT;
         const cartX = x + dx * CART_OFFSET * 46, cartY = base + dz * CART_OFFSET * 46 * SCENE_TILT;
         const [ox, oy] = art.viewOffsets[view];
-        const body = () => drawSprite(ctx, atlas, view + row * 5, bodyX + ox * 46 * (mirror ? -1 : 1), bodyY + oy * 46,
+        const body = () => drawSprite(ctx, stunned ? stunPose(atlas, i, view) : atlas, view + row * 5, bodyX + ox * 46 * (mirror ? -1 : 1), bodyY + oy * 46,
           art.height * 46, art.height * 46 * atlas.frames[view].w / atlas.frames[view].h, mirror);
         const cart = () => drawSprite(ctx, carts, view, cartX, cartY, CART_ART.height * 46, CART_ART.widths[view] * 46, mirror);
         if (dz >= 0) { body(); cart(); } else { cart(); body(); }

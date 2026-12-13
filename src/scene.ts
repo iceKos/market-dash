@@ -1,3 +1,4 @@
+import { stunPose } from './stun-face.ts';
 import { itemLight, fuseRing, spillBurst } from './item-effects.ts';
 import { atmosphere, skyline, stallLights } from './atmosphere.ts';
 import { basketMotion, pickupStars, sprint, scanSweep, checkoutParty, points } from './market-motion.ts';
@@ -1094,7 +1095,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
         const wave = Math.sin(player.stride * Math.PI * 2);
         const stepWeight = Math.min(1, Math.abs(wave) * 1.65) * player.walkWeight;
         const actionRow = dashing ? 1 + Math.floor((time - player.dashAt) * 16) % 2 : wave >= 0 ? 1 : 2;
-        const poseWeight = knockedBack || impact < .20 ? 0 : dashing ? 1 : stepWeight;
+        const poseWeight = stunned || knockedBack || impact < .20 ? 0 : dashing ? 1 : stepWeight;
         const dx = Math.sin(player.heading), dz = Math.cos(player.heading);
         const characterIndex = matchCharacters?.get(i) ?? (i === seat ? practiceCharacter ?? i : i);
         const characterArt = CHARACTER_ART[characterIndex] ?? CHARACTER_ART[0];
@@ -1163,7 +1164,8 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
           ctx.save();
           if (electrocuted) ctx.globalAlpha = .12;
           if (poseWeight < .99) {
-            sprite(sheet, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
+            const idle = stunned ? stunPose(sheet, sheet === mochi ? 0 : characterIndex, view) : sheet;
+            sprite(idle, view, bodyX, bodyY, bodyHeight, bodyWidth, mirror, lean);
           }
           if (poseWeight > .01) {
             ctx.save();

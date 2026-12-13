@@ -99,8 +99,10 @@ function activate(kind: string) {
     view.thunderImpact();
     audio.play('thunder'); thunderHoldUntil = now + THUNDER_STUN_TICKS/TICK_RATE;
     for (let seat = 1; seat <= 5; seat++) {
-      const [x, z] = [[9.8, 6], [18.1, 6], [4.5, 17], [19, 15.5], [14, 7.2]][seat - 1];
-      states.set(seat, { ...player, x, z, vx: 0, vz: 0, flags: 1 }); visible.add(seat);
+      const [x, z, heading] = [
+        [9.8, 6, Math.PI / 4], [18.1, 6, -Math.PI / 4], [4.5, 17, 0], [19, 15.5, -Math.PI / 2], [14, 7.2, 0],
+      ][seat - 1];
+      states.set(seat, { ...player, x, z, vx: 0, vz: 0, heading, flags: 1 }); visible.add(seat);
     }
     thunder = [{ id: ++thunderId, caster: 5, tick: now * TICK_RATE, targets: [0, 1, 2, 3, 4].map(seat => {
       const target = states.get(seat)!;
@@ -168,7 +170,7 @@ function frame(nowMs: number) {
   const pushed = now < chickenPushUntil;
   player.x += (pushed ? chickenPushDirection * 12 * Math.max(0, (chickenPushUntil - now) / .3) : speed * direction) * dt;
   if (!demo && (player.x > 19 || player.x < 9)) { player.x = Math.max(9, Math.min(19, player.x)); direction *= -1; }
-  player.heading = demo ? 0 : direction * Math.PI / 2; player.vx = pushed ? chickenPushDirection * 12 : direction * speed;
+  player.heading = demo || storm ? 0 : direction * Math.PI / 2; player.vx = pushed ? chickenPushDirection * 12 : direction * speed;
   player.flags = 1 | (dashing ? DASHING : 0) | (pushed ? KNOCKBACK | HIT_TAKEN | ((chickenPushDirection > 0 ? 2 : 6) << HIT_DIRECTION_SHIFT) : 0);
   const chickens: ChickenSnapshot[] = [];
   if (chickenDemo) {
