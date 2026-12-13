@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGameAudio } from '../src/audio.ts';
+import { SPEED_MULTIPLIER, WALK_SPEED } from '../shared/powerups.ts';
 
-test('running audio repeats only while moving and respects stop, effects volume, mute and visibility', () => {
+test('walking and boost audio follow movement and respect effects volume, mute and visibility', () => {
   const keys = ['document', 'window', 'localStorage', 'AudioContext'];
   const saved = keys.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
   let scheduled: (() => void) | undefined;
@@ -29,21 +30,32 @@ test('running audio repeats only while moving and respects stop, effects volume,
     const audio = createGameAudio(); audio.unlock();
     assert(scheduled);
     assert.equal(starts, 0);
-    audio.speedRunning(true);
+    audio.movement(WALK_SPEED);
     assert(starts > 0);
-    const first = starts;
-    FakeContext.instance.currentTime += .13; scheduled(); assert(starts > first);
-    audio.speedRunning(false);
+    const firstWalk = starts;
+    FakeContext.instance.currentTime += .13; scheduled(); assert.equal(starts, firstWalk);
+    FakeContext.instance.currentTime += .15; scheduled(); assert(starts > firstWalk);
+    audio.movement(WALK_SPEED * SPEED_MULTIPLIER, true);
+    const firstRun = starts;
+    FakeContext.instance.currentTime += .13; scheduled(); assert(starts > firstRun);
+    audio.movement(0);
     const stopped = starts;
     FakeContext.instance.currentTime += .5; scheduled(); assert.equal(starts, stopped);
     audio.setPreferences({ music: 0, effects: 0, muted: false });
-    audio.speedRunning(true); scheduled(); assert.equal(starts, stopped);
+    audio.movement(WALK_SPEED); scheduled(); assert.equal(starts, stopped);
     audio.setPreferences({ music: 0, effects: .7, muted: true });
     scheduled(); assert.equal(starts, stopped);
     audio.setPreferences({ music: 0, effects: .7, muted: false });
     document.hidden = true; scheduled(); assert.equal(starts, stopped);
     document.hidden = false;
     FakeContext.instance.currentTime += .13; scheduled(); assert(starts > stopped);
+    audio.movement(0);
+    const beforeScan = starts;
+    audio.play('scan');
+    assert.equal(starts - beforeScan, 2);
+    const afterScan = starts;
+    audio.play('checkout');
+    assert.equal(starts - afterScan, 5);
   } finally {
     keys.forEach((key, index) => {
       const descriptor = saved[index];

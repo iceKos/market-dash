@@ -1,6 +1,6 @@
 import { launchChicken } from './chickens.ts';
 import { legal, near, onPad, TICK_RATE } from '../shared/game.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, PowerKind, THUNDER_EFFECT_TICKS, THUNDER_PICKUP_DELAY } from '../shared/powerups.ts';
+import { BLAST_RADIUS, BLAST_TICKS, BOMB_FUSE_SECONDS, ICE_TICKS, IceMode, PowerKind, THUNDER_EFFECT_TICKS, THUNDER_PICKUP_DELAY } from '../shared/powerups.ts';
 import { packCart } from '../shared/protocol.ts';
 import type { PowerPickup, PowerStatus } from '../shared/powerups.ts';
 import type { Player, Room } from './simulation.ts';
@@ -9,12 +9,17 @@ export type RoomPower = { id: number; x: number; z: number; kind: PowerKind; exp
 
 export function choosePowerKind(roll: number, firstPractice = false): PowerKind {
   if (firstPractice) return roll < .6 ? PowerKind.Speed : PowerKind.Shield;
-  return roll < .34 ? PowerKind.Speed : roll < .62 ? PowerKind.Shield : roll < .80 ? PowerKind.Spill : roll < .90 ? PowerKind.Chicken : PowerKind.Thunder;
+  if (roll < .30) return PowerKind.Speed;
+  if (roll < .55) return PowerKind.Shield;
+  if (roll < .72) return PowerKind.Spill;
+  if (roll < .80) return PowerKind.Ice;
+  return roll < .90 ? PowerKind.Chicken : PowerKind.Thunder;
 }
 
 export function updatePowerSpawns(room: Room) {
   room.blasts = room.blasts.filter(([, , , tick]) => room.tick - tick < BLAST_TICKS);
   room.thunder = room.thunder.filter(strike => room.tick - strike.tick < THUNDER_EFFECT_TICKS);
+  if (room.iceWave && room.tick - room.iceWave.tick >= ICE_TICKS) room.iceWave = undefined;
   if (room.tick < room.nextPowerAt || room.powerups.length >= 5) return;
 
   const players = room.players.filter(player => !player.forfeited);
@@ -95,7 +100,7 @@ export function expirePowerups(room: Room, players: readonly Player[]) {
 }
 
 export function collectPower(room: Room, player: Player) {
-  if (room.tick < player.collectAfter) return;
+  if (room.tick < player.collectAfter || room.tick < (player.ice?.until ?? 0) && player.ice?.mode === IceMode.Frozen) return;
   const index = room.powerups.findIndex(power =>
     power.kind !== PowerKind.Spill && near(player.x, player.z, power, .70));
   if (index < 0) return;
@@ -105,6 +110,21 @@ export function collectPower(room: Room, player: Player) {
   if (power.kind === PowerKind.Speed) player.speedUntil = room.tick + 4 * TICK_RATE;
   else if (power.kind === PowerKind.Shield) player.powerShieldUntil = room.tick + 9 * TICK_RATE;
   else if (power.kind === PowerKind.Chicken) launchChicken(room, player, power.id);
+  else if (power.kind === PowerKind.Ice) {
+    room.iceWave = { id: power.id, caster: player.seat, tick: room.tick, x: player.x, z: player.z };
+    for (const target of room.players) {
+      if (target === player || target.forfeited) continue;
+      const shielded = target.powerShieldUntil > room.tick;
+      const alreadyFrozen = target.ice?.mode === IceMode.Frozen && room.tick < target.ice.until;
+      const mode = shielded && !alreadyFrozen ? IceMode.Slow : IceMode.Frozen;
+      target.ice = { until: room.tick + ICE_TICKS, mode };
+      recordPower(target, power, shielded);
+      if (shielded) target.powerShieldUntil = 0;
+      target.dashEnd = target.knockbackEnd = target.impactEnd = room.tick - 1;
+      target.wantDash = false;
+      target.vx = target.vz = 0;
+    }
+  }
   else if (power.kind === PowerKind.Thunder) {
     const targets = room.players.filter(target => target !== player && !target.forfeited).map(target => {
       const blocked = room.tick < target.powerShieldUntil;

@@ -1,13 +1,14 @@
 import { drawChicken, drawChickenPickup, drawChickenFeathers } from './chicken-effects.ts';
 import { MATCH_MUSIC_BPM, SEOUL_SALE_BEAT_SECONDS, SEOUL_SALE_BEATS } from './audio.ts';
 import { drawStormShade, drawThunderStrike, drawShockSkeleton } from './thunder-effects.ts';
+import { drawIceCoat, drawIceWave } from './ice-effects.ts';
 import { createPlayerEffects } from './player-effects.ts';
 import { ARENAS, CHECKOUT_TICKS, COLORS, DEPTH, ENDCAPS, FLASH_SALE_TICKS, GONDOLAS, NIGHT_PLANTERS, SAKURA_PLANTERS, SEOUL_PHOTO_BOOTH, cartPosition, driverCheckoutLane, PAD_D, PAD_W, TICK_RATE, WIDTH } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, HIT_DIRECTION_SHIFT, KNOCKBACK, unpackCart } from '../shared/protocol.ts';
 import type { Arena, FlashSale } from '../shared/game.ts';
 import type { Driver } from '../shared/protocol.ts';
-import { BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE } from '../shared/powerups.ts';
-import type { Blast, PowerPickup, ThunderStrike, ChickenSnapshot } from '../shared/powerups.ts';
+import { BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE, ICE_TICKS, IceMode } from '../shared/powerups.ts';
+import type { Blast, PowerPickup, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import { spriteDirection } from './mochi.ts';
 
 import { CHARACTER_ART, COMMON_ART, CART_ART, STAGE_ART, SCENE_TILT, artUrl } from './art.ts';
@@ -17,7 +18,15 @@ import type { Atlas } from './sprites.ts';
 const tilt = SCENE_TILT;
 const horizon = -4.68;
 const emptyCart: readonly number[] = [];
-const seoulDancePoses = [0, 1, 2, 3, 2, 4, 5, 2];
+const seoulDanceSteps = [0, 1, 2, 1, 0, -1, -2, -1];
+const seoulDancerMarks = [-2.28, -1.52, -.76, 0, .76, 1.52, 2.28];
+// The staggered rows face the stage and stay close to the back rail.
+const seoulAudience = ([
+  [3, 10.90, 1.18, .92, false], [0, 12.25, 1.24, 1.02, false], [1, 13.56, 1.18, .91, false],
+  [4, 14.85, 1.20, .98, false], [2, 16.17, 1.23, .94, true], [5, 17.22, 1.19, .93, true],
+  [2, 11.51, 2.10, .95, false], [5, 12.85, 2.17, .87, false], [3, 14.03, 2.12, .98, true],
+  [0, 15.48, 2.15, .95, true], [1, 16.68, 2.09, .90, true],
+] as const).map(([frame, x, z, height, mirror]) => ({ frame, x, z, height, mirror, w: .72, d: 0 }));
 const seoulEdgeProps = [
   // Garden seating on the left.
   { frame: 0, x: 1.02, z: 7.7, w: 1.48, d: .24, height: .66 },
@@ -56,7 +65,7 @@ export function market(container: HTMLElement) {
   }
 
   const common = Object.fromEntries(Object.entries(COMMON_ART).map(([key, spec]) => [key, loadAtlas(spec)]));
-  const { props, shelves: newShelves, cashier, windows, fixtures: supermarket, extras, decorations, carts, chicken, thunderPickup } = common;
+  const { props, shelves: newShelves, cashier, windows, fixtures: supermarket, extras, decorations, carts, chicken, thunderPickup, icePickup, speedPickup } = common;
   const stageCache = new Map<string, { atlases: Record<string, Atlas>; backdrop?: HTMLImageElement }>();
   let arena = ARENAS.supermarket;
   let art = STAGE_ART[arena.id];
@@ -96,6 +105,8 @@ export function market(container: HTMLElement) {
   let scans = new Map<number, number>();
   let blasts: readonly Blast[] = [];
   let thunder: readonly ThunderStrike[] = [];
+  let ice = new Map<number, IceStatus>();
+  let iceWave: IceWave | undefined;
   let chickens: readonly ChickenSnapshot[] = [];
   const chickenViews = new Map<number, { x: number; z: number; heading: number }>();
   const cheeredAt = arena.pads.map(() => -Infinity);
@@ -353,21 +364,40 @@ export function market(container: HTMLElement) {
     ctx.fillText(arena.goods[type][1], x, y);
   }
 
-  function marketBackdrop(image: HTMLImageElement | undefined, split: number, underlay: string) {
-    const floorDepth = DEPTH * tilt;
-    ctx.fillStyle = underlay;
-    ctx.fillRect(-.45, horizon, WIDTH + .9, floorDepth - horizon + .35);
+  function marketBackdrop(image: HTMLImageElement | undefined, split: number, zoom: number) {
     if (!image?.complete || !image.naturalWidth) return;
-    const artWidth = image.naturalWidth;
-    const artHeight = image.naturalHeight;
-    const floorStart = Math.round(artHeight * split);
-    ctx.drawImage(image, 0, 0, artWidth, floorStart, 0, horizon, WIDTH, -horizon);
-    ctx.drawImage(image, 0, floorStart, artWidth, artHeight - floorStart, 0, 0, WIDTH, floorDepth);
+    const bitmap = image;
+    const floorDepth = DEPTH * tilt;
+    const floorStart = Math.round(image.naturalHeight * split);
+    const leftColumn = Math.floor((focusX - width / (2 * zoom)) / WIDTH);
+    const rightColumn = Math.ceil((focusX + width / (2 * zoom)) / WIDTH);
+    const top = focusZ * tilt - height / (2 * zoom);
+    const bottom = focusZ * tilt + height / (2 * zoom);
+
+    // Reflect the painted edges only where the camera sees past the arena.
+    // The original scenery inside the arena stays aligned with the stalls.
+    function drawBand(sourceY: number, sourceHeight: number, y: number, depth: number, firstRow: number, lastRow: number) {
+      for (let row = firstRow; row < lastRow; row++) {
+        const flippedY = row % 2 !== 0;
+        for (let col = leftColumn; col < rightColumn; col++) {
+          const flippedX = col % 2 !== 0;
+          ctx.save();
+          ctx.translate((col + Number(flippedX)) * WIDTH, y + (row + Number(flippedY)) * depth);
+          ctx.scale(flippedX ? -1 : 1, flippedY ? -1 : 1);
+          ctx.drawImage(bitmap, 0, sourceY, bitmap.naturalWidth, sourceHeight, 0, 0, WIDTH, depth);
+          ctx.restore();
+        }
+      }
+    }
+    const floorRows = Math.max(1, Math.ceil(bottom / floorDepth));
+    drawBand(0, floorStart, horizon, -horizon, Math.min(0, Math.floor((top - horizon) / -horizon)), 1);
+    drawBand(floorStart, bitmap.naturalHeight - floorStart, 0, floorDepth, 0, floorRows);
+    ctx.fillStyle = art.floorVeil;
+    ctx.fillRect(leftColumn * WIDTH, 0, (rightColumn - leftColumn) * WIDTH, floorRows * floorDepth);
   }
 
   function seoulFloor(time: number, tick: number, salePulse: number) {
-    const { split, underlay } = art.backdrop!;
-    marketBackdrop(backdrop, split, underlay);
+    const { split } = art.backdrop!;
     ground('#f4e6ffad', WIDTH / 2, DEPTH - .15, WIDTH, .14, .03);
     ground('#d6bfb541', 1.96, 19.96, 3.65, 4.08, .35);
     ground('#d4b6dd50', 26.5, 5.47, 2.78, 4.39, .30);
@@ -378,12 +408,25 @@ export function market(container: HTMLElement) {
       const dancers = stageAtlases.dancers;
       if (dancers?.frames.length) {
         const beat = reduceMotion.matches ? 0 : time * MATCH_MUSIC_BPM / 60;
-        const pose = seoulDancePoses[Math.floor(beat) % seoulDancePoses.length];
-        const lift = .066 * Math.sin(Math.PI * (beat % 1));
+        const count = Math.floor(beat) % seoulDanceSteps.length;
+        const step = seoulDanceSteps[count];
+        const nextStep = seoulDanceSteps[(count + 1) % seoulDanceSteps.length];
+        const ease = (1 - Math.cos(Math.PI * (beat % 1))) / 2;
+        const shift = step + (nextStep - step) * ease;
+        const stepAtlas = stageAtlases.dancerStep;
+        const pose = Math.abs(step) === 1 && stepAtlas?.frames.length ? stepAtlas : dancers;
+        const lift = .075 * Math.sin(Math.PI * (beat % 1));
         // Anchor the performers to the deck painted into the backdrop.
         const deck = horizon * (1 - .492 / split);
-        shadow(WIDTH / 2, deck / tilt, 2.58, .26, .26);
-        sprite(dancers, pose, WIDTH / 2, deck - lift, 1.43, 3.10);
+        shadow(WIDTH / 2, deck / tilt, 4.75, .26, .22);
+        // Draw the outer members first so the center lead stays clear.
+        for (const member of [0, 6, 1, 5, 2, 4, 3]) {
+          const mark = seoulDancerMarks[member];
+          const x = WIDTH / 2 + mark + shift * .125;
+          const y = deck - Math.abs(mark) * .052 - lift;
+          const height = 1.22 - Math.abs(mark) * .058;
+          sprite(pose, member, x, y, height, undefined, step < 0, shift * .034);
+        }
       }
       return;
     }
@@ -409,9 +452,6 @@ export function market(container: HTMLElement) {
   }
 
   function nightFloor() {
-    marketBackdrop(backdrop, art.backdrop!.split, art.backdrop!.underlay);
-    ctx.fillStyle = art.floorVeil;
-    ctx.fillRect(0, 0, WIDTH, DEPTH * tilt);
     // Paint the paths around the center island on top of the cobblestones.
     const island = NIGHT_PLANTERS[0];
     ctx.save();
@@ -483,8 +523,6 @@ export function market(container: HTMLElement) {
   }
 
   function japaneseFloor(time: number) {
-    marketBackdrop(backdrop, art.backdrop!.split, art.backdrop!.underlay);
-
     // Paving inlays mark the clear route between the blossom planters.
     ctx.save();
     ctx.strokeStyle = '#934d5570';
@@ -524,7 +562,18 @@ export function market(container: HTMLElement) {
     }
   }
 
-  function seoulScenery() {
+  function seoulScenery(time: number) {
+    const audience = stageAtlases.audience;
+    if (audience?.frames.length) {
+      for (const fan of seoulAudience) {
+        const { frame, x, z, height, mirror } = fan;
+        const sway = reduceMotion.matches ? 0 : Math.sin(time * 3.1 + x + z * 2) * .055;
+        queueFixture(fan, height, () => {
+          shadow(x, z, .55, .30, .16);
+          sprite(audience, frame, x, z * tilt, height, undefined, mirror, sway);
+        });
+      }
+    }
     const booth = SEOUL_PHOTO_BOOTH;
     const { x, z, w, d } = booth;
     const height = 2.44;
@@ -574,11 +623,12 @@ export function market(container: HTMLElement) {
       scans.clear();
       blasts = [];
       thunder = []; chickens = []; chickenViews.clear();
+      ice.clear(); iceWave = undefined;
       cheeredAt.fill(-Infinity);
       for (const driver of drivers) driver.visible = false;
     },
     preloadCharacter: characterAtlas,
-    updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale, nextThunder: readonly ThunderStrike[] = [], nextChickens: readonly ChickenSnapshot[] = []) {
+    updateWorld(stock: number, items: number[][], power: PowerPickup[] = [], scanning = 0, nextSales?: number[], nextScans: [number,number][] = [], nextBlasts: Blast[] = [], nextFlashSale?: FlashSale, nextThunder: readonly ThunderStrike[] = [], nextChickens: readonly ChickenSnapshot[] = [], nextIce: readonly IceStatus[] = [], nextIceWave?: IceWave) {
       stockMask = stock;
       flashSale = nextFlashSale;
       drops = items;
@@ -589,6 +639,8 @@ export function market(container: HTMLElement) {
       scans = new Map(nextScans);
       blasts = nextBlasts;
       thunder = nextThunder; chickens = nextChickens;
+      ice = new Map(nextIce.map(status => [status[0], status]));
+      iceWave = nextIceWave;
       const ids = new Set(chickens.map(chicken => chicken[0]));
       for (const id of chickenViews.keys()) if (!ids.has(id)) chickenViews.delete(id);
       const previousSales = sales;
@@ -626,18 +678,21 @@ export function market(container: HTMLElement) {
       const salePulse = !reduceMotion.matches && saleBeats >= 0 && saleBeats < SEOUL_SALE_BEATS
         ? (1 - saleBeats % 1) ** 3 : 0;
       const wide = width / height >= 1.12;
-      const zoom = wide ? Math.min(width / 28.9, height / (festival ? 16.8 : 14.3)) : height / 14.4;
+      // Seoul needs a little more headroom for the active LED and performers.
+      const wideHeight = seoul ? 16.5 : festival ? 15.65 : 14.3;
+      const zoom = wide ? Math.min(width / (festival ? WIDTH : 28.9), height / wideHeight) : height / 14.4;
       const targetX = wide ? WIDTH / 2 : own?.x ?? WIDTH / 2;
-      const targetZ = wide ? (festival ? 8.15 : 9.8) : Math.max(3, Math.min(17, (own?.z ?? 11) - 1.3));
+      const targetZ = wide ? (seoul ? 7.45 : festival ? 8.65 : 9.8) : Math.max(3, Math.min(17, (own?.z ?? 11) - 1.3));
       focusX += (targetX - focusX) * .1;
       focusZ += (targetZ - focusZ) * .1;
 
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-      ctx.fillStyle = night ? '#201f3a' : japanese ? '#553e47' : seoul ? '#9583b5' : '#d9eddb';
+      ctx.fillStyle = art.backdrop?.underlay ?? '#d9eddb';
       ctx.fillRect(0, 0, width, height);
       ctx.translate(width / 2 - focusX * zoom, height / 2 - focusZ * tilt * zoom);
       ctx.scale(zoom, zoom);
 
+      if (art.backdrop) marketBackdrop(backdrop, art.backdrop.split, zoom);
       if (night) nightFloor();
       else if (japanese) japaneseFloor(time);
       else if (seoul) seoulFloor(time, tick, salePulse);
@@ -781,7 +836,7 @@ export function market(container: HTMLElement) {
       });
       if (night) nightScenery();
       else if (japanese) japaneseScenery();
-      else if (seoul) seoulScenery();
+      else if (seoul) seoulScenery(time);
       for (const fixture of festival ? [] : GONDOLAS) {
         const { x, z, w, d } = fixture;
         const edge = z + d / 2;
@@ -908,11 +963,17 @@ export function market(container: HTMLElement) {
         drawList.push({ depth: z, draw: () => {
           if (kind === PowerKind.Thunder) sprite(thunderPickup, 0, x, y - .14 - (reduceMotion.matches ? 0 : pulse * .04), 1.10);
           else if (kind === PowerKind.Chicken) drawChickenPickup(ctx, chicken, x, y - .14, time, reduceMotion.matches);
-          else if (!sprite(extras, 3 + kind, x, y - .14 - pulse * .08, .86)) {
-            ctx.font = '.68px system-ui';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'bottom';
-            ctx.fillText(art.icon, x, y - .1);
+          else {
+            const bob = reduceMotion.matches ? 0 : pulse * .065;
+            const drawn = kind === PowerKind.Ice ? sprite(icePickup, 0, x, y - .14 - bob, 1.08)
+              : kind === PowerKind.Speed ? sprite(speedPickup, 0, x, y - .16 - bob, .83)
+              : sprite(extras, 3 + kind, x, y - .14 - pulse * .08, .86);
+            if (!drawn) {
+              ctx.font = '.68px system-ui';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'bottom';
+              ctx.fillText(art.icon, x, y - .1);
+            }
           }
           if (warning) {
             ctx.save();
@@ -1002,8 +1063,10 @@ export function market(container: HTMLElement) {
         const pickup = Math.max(0, 1 - (time - player.pickupAt) * 3);
         shadow(turtleX, turtleZ - .05, 1.04, .72, .25);
         shadow(cartX, cartZ, 1.22, 1.02);
+        const iceStatus = ice.get(i);
+        const chilled = iceStatus && iceStatus[1] > tick ? iceStatus : undefined;
         const power = playerPowers?.get(i);
-        const boosted = Boolean(power && power[0] > tick);
+        const boosted = Boolean(power && power[0] > tick && !chilled);
         const shielded = Boolean(power && power[1] > tick);
         playerEffects.update(i, turtleX, turtleZ, player.heading, moving, dashing, boosted, shielded, time, reduceMotion.matches);
         if (dashing) dashTrail(turtleX, turtleZ * tilt, dx, dz);
@@ -1054,6 +1117,13 @@ export function market(container: HTMLElement) {
         } });
         if (shock && !shock.target[4]) drawList.push({ depth: Math.max(turtleZ, cartZ) + .04, draw: () =>
           drawShockSkeleton(ctx, bodyX, bodyY, bodyHeight, characterIndex, shock.age, reduceMotion.matches) });
+        if (chilled) {
+          const left = (chilled[1] - tick) / TICK_RATE;
+          const age = ICE_TICKS / TICK_RATE - left;
+          const frozen = chilled[2] === IceMode.Frozen;
+          drawList.push({ depth: Math.max(turtleZ, cartZ) + .05, draw: () =>
+            drawIceCoat(ctx, bodyX, bodyY, bodyHeight, frozen, age, left, reduceMotion.matches) });
+        }
         drawList.push({ depth: cartZ, draw: () => {
           sprite(carts, view, basketX, basketY, CART_ART.height, CART_ART.widths[view], mirror, lean * .36);
           items.forEach((type, index) => {
@@ -1071,7 +1141,7 @@ export function market(container: HTMLElement) {
         const name = playerNames?.get(i)?.trim() || 'P' + (i + 1);
         const letters = Array.from(name);
         const shortName = letters.length > 20 ? letters.slice(0, 19).join('') + '…' : name;
-        tags.push({ seat: i, text: shortName + (chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - .34 });
+        tags.push({ seat: i, text: shortName + (chilled ? ' ❄' : chasedSeats.has(i) ? ' 🐔' : ''), x: bodyX, y: bodyY - bodyHeight - .34 });
       });
       for (const [id, owner, target, packedX, packedZ, angle, phase, phaseTick] of chickens) {
         const x = packedX / 256, z = packedZ / 256, heading = angle * Math.PI / 128;
@@ -1091,6 +1161,7 @@ export function market(container: HTMLElement) {
       }
       const newestStorm = thunder.at(-1);
       if (newestStorm) drawStormShade(ctx, WIDTH, DEPTH, (tick - newestStorm.tick) / TICK_RATE, reduceMotion.matches);
+      if (iceWave) drawIceWave(ctx, iceWave.x, iceWave.z * tilt, tilt, (tick - iceWave.tick) / TICK_RATE, reduceMotion.matches);
       playerEffects.dust(ctx, time, (depth, draw) => drawList.push({ depth, draw }));
       drawList.sort((a, b) => a.depth - b.depth);
       for (const entry of drawList) entry.draw();

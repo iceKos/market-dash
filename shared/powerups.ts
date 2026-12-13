@@ -4,6 +4,7 @@ export const PowerKind = {
   Spill: 2,
   Thunder: 3,
   Chicken: 4,
+  Ice: 5,
 } as const;
 export type PowerKind = typeof PowerKind[keyof typeof PowerKind];
 
@@ -21,6 +22,12 @@ export const CHICKEN_SPEED = 7.2;
 export const CHICKEN_LIFE_TICKS = 210;
 export const CHICKEN_PHASE = { Chase: 0, Hit: 1, Blocked: 2, Escaped: 3 } as const;
 export type ChickenSnapshot = [id: number, owner: number, target: number, x: number, z: number, heading: number, phase: number, phaseTick: number];
+export const ICE_TICKS = 48;
+export const ICE_SLOW_MULTIPLIER = .5;
+export const IceMode = { Slow: 1, Frozen: 2 } as const;
+export type IceMode = typeof IceMode[keyof typeof IceMode];
+export type IceStatus = [seat: number, until: number, mode: IceMode];
+export type IceWave = { id: number; caster: number; tick: number; x: number; z: number };
 
 export type PowerPickup = [id: number, x: number, z: number, kind: PowerKind, detonateAt?: number];
 export type PowerStatus = [
@@ -28,11 +35,12 @@ export type PowerStatus = [
 ];
 
 export const POWER_ART = [
-  { label: 'Speed boost', icon: '⚡', color: '#a96617' },
+  { label: 'Speed boost', icon: '👟', color: '#3b692c' },
   { label: 'Shield', icon: '🛡️', color: '#216e65' },
   { label: 'Spill bomb', icon: '💥', color: '#994365' },
   { label: 'Thunderstorm', icon: '⛈️', color: '#583c8f' },
   { label: 'Chicken chase', icon: '🐔', color: '#a45b2d' },
+  { label: 'Deep Freeze', icon: '❄️', color: '#236080' },
 ] as const;
 
 export const WALK_SPEED = 4.2;

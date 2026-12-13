@@ -325,6 +325,7 @@ function sync(ws:WebSocket,peer:Peer,r:Room,p:Player){
     },0),sales:r.sales,
     scans:r.players.filter(q=>q.socket&&q.delivery).map(q=>[q.seat,q.delivery]),
     blasts:r.blasts,thunder:r.thunder,chickens:r.chickens.map(chickenSnapshot),flashSale:r.flashSale,
+    iceWave:r.iceWave,ice:r.players.flatMap(q=>q.ice && q.ice.until>r.tick ? [[q.seat,q.ice.until,q.ice.mode]] : []),
     powerups:r.powerups.map(powerPickup),power:powerStatus(p),
     stock:r.supplies.reduce((mask,t,i)=>mask|(t<=r.tick?1<<i:0),0),drops:r.drops.map(d=>[d.id,Math.round(d.x*256),Math.round(d.z*256),d.type,d.owner])});
   if(ui!==peer.ui){peer.ui=ui;ws.send(ui);}

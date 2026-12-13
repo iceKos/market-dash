@@ -8,8 +8,8 @@ import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS, COLORS, FLASH_SALE_TICKS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
 import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
-import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE } from '../shared/powerups.ts';
-import type { Blast, PowerPickup, PowerStatus, ThunderStrike, ChickenSnapshot } from '../shared/powerups.ts';
+import { POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE, ICE_SLOW_MULTIPLIER, IceMode } from '../shared/powerups.ts';
+import type { Blast, PowerPickup, PowerStatus, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import type { Driver } from '../shared/protocol.ts';
 import { takeLaunchToken, sessionIdFromUrl, toPlatform } from './naka-platform.ts';
 
@@ -95,6 +95,8 @@ let audioSnapshotReady=false;
 let lastCountdown=Infinity;
 let knownBlasts=new Set<number>();
 let knownThunder=new Set<number>();
+let ice: IceStatus | undefined;
+let lastIceWave = 0;
 let knownChickenPhases = new Map<number, number>();
 let currentChickens: readonly ChickenSnapshot[] = [];
 let nextChickenCluck = 0;
@@ -103,7 +105,7 @@ let lastScore=0;
 let view:ReturnType<typeof market>|undefined;
 try{view=market(el('scene'));}
 catch{el('notice').textContent='Your browser could not display the game.';}
-type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale};
+type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale;ice?:IceStatus[];iceWave?:IceWave};
 function text(id:string,value:string){el(id).textContent=value;}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
 const matchSetup = createMatchSetup(el('match-setup'), {
@@ -130,12 +132,14 @@ function mode(next:typeof phase){
   if(next!=='playing'){
     held.clear();touchX=touchZ=0;dash=false;localDashUntil=0;
     powerStatus=[0, 0, 0, PowerKind.Speed, false];powerNoticeUntil=0;
+    ice=undefined;
     flashSale=undefined;el('flash-sale').hidden=true;
   }
 }
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
   playerPowers.clear();
+  ice=undefined;lastIceWave=0;
   neededGoods = [];
   baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
@@ -232,12 +236,18 @@ function receive(msg:any){
   }
 }
 function updateUI(msg:UI){
+  const nextIce = msg.ice?.find(([id]) => id === seat);
+  if (nextIce && (ice?.[1] !== nextIce[1] || ice[2] !== nextIce[2])) {
+    pending.length=0;localDashUntil=0;correctionX=correctionZ=0;
+    const self=current.get(seat);
+    if(self)predicted={...self};
+  }
+  ice=nextIce;
   if(phase==='playing'){
     const ownScore=msg.players.find(([id])=>id===seat);
     const nextCargo=msg.cart.reduce((sum,count)=>sum+count,0);
     const previousCargo=cargo.get(seat)?.length??0;
-    const checkoutFinished=delivery>0&&msg.delivery===0&&nextCargo<previousCargo&&ownScore
-      && ownScore[2]>lastScore;
+    const checkoutFinished=ownScore&&ownScore[2]>lastScore;
     if(audioSnapshotReady){
       if(nextCargo>previousCargo) audio.play('pickup');
       if(msg.delivery&&!delivery) audio.play('scan');
@@ -313,11 +323,12 @@ function updateUI(msg:UI){
   if(nextPower){
     if(nextPower[2] && nextPower[2]!==powerStatus[2]){
       if(audioSnapshotReady){
-        if(nextPower[4]||nextPower[3]===PowerKind.Shield)audio.play('shield');
+        if((nextPower[4]&&nextPower[3]!==PowerKind.Ice)||nextPower[3]===PowerKind.Shield)audio.play('shield');
         else if(nextPower[3]===PowerKind.Speed)audio.play('boost');
       }
       const art = POWER_ART[nextPower[3]];
-      powerNotice=nextPower[4] ? '🛡️ Shield blocked the attack' :
+      powerNotice=nextPower[3]===PowerKind.Ice ? ice?.[2]===IceMode.Frozen ? '❄ Frozen solid!' : ice ? '❄ Shield softened the freeze. Movement slowed!' : '❄ Deep Freeze!' :
+        nextPower[4] ? '🛡️ Shield blocked the attack' :
         nextPower[3]===PowerKind.Spill ? '💥 Items spilled! Pick them back up.' :
         art.icon + ' ' + art.label;
       powerNoticeUntil=performance.now()+2400;
@@ -340,6 +351,10 @@ function updateUI(msg:UI){
     }
   }
   knownThunder = new Set((msg.thunder ?? []).map(strike => strike.id));
+  if (msg.iceWave && msg.iceWave.id !== lastIceWave) {
+    if (audioSnapshotReady && phase === 'playing') audio.play('freeze');
+    lastIceWave = msg.iceWave.id;
+  }
   currentChickens = msg.chickens ?? [];
   for (const [id, owner, target, x, z, heading, chickenPhase] of currentChickens) {
     if (knownChickenPhases.get(id) === chickenPhase || !audioSnapshotReady || phase !== 'playing') continue;
@@ -364,10 +379,11 @@ function updateUI(msg:UI){
     }
   }
   flashSale=msg.flashSale;
-  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale,msg.thunder,msg.chickens);
+  view?.updateWorld(msg.stock,msg.drops,msg.powerups,msg.checkout,msg.sales,msg.scans,msg.blasts,flashSale,msg.thunder,msg.chickens,msg.ice,msg.iceWave);
 }
 function visualPrediction(player:Driver, now:number){
   const visual={...player};
+  if (ice && serverTick < ice[1] && ice[2]===IceMode.Frozen) return visual;
   const knockedBack = Boolean(player.flags & KNOCKBACK);
   const elapsed=Math.min((knockedBack ? 2 : 1)/TICK_RATE,Math.max(0,(now-(knockedBack ? receivedAt : predictionAt))/1000));
   moveDriver(visual,visual.vx*elapsed,visual.vz*elapsed,arena);
@@ -394,7 +410,7 @@ function state(bytes:ArrayBuffer){
     lastSoundFlags=self.flags;
     pending=pending.filter(input=>{const delta=(input.seq-ack)&65535;return delta>0&&delta<32768;});
     const correction={...self};
-    if (self.flags & KNOCKBACK) {
+    if (self.flags & KNOCKBACK || ice && serverTick < ice[1] && ice[2]===IceMode.Frozen) {
       pending.length = 0;
       localDashUntil = 0;
     } else {
@@ -438,20 +454,21 @@ function control(now:number){
   const tickAt=nextInput ? Math.max(nextInput,now-TICK_MS) : now;
   nextInput=tickAt+TICK_MS;
   const self=predicted;
+  const iceMode=ice && serverTick<ice[1] ? ice[2] : undefined;
   const knockedBack = Boolean(self && self.flags & KNOCKBACK);
-  if(dash&&self&&!knockedBack&&serverTick>=self.dash&&now>=localDashUntil&&driverCheckoutLane(self,arena)<0){
+  if(dash&&self&&!iceMode&&!knockedBack&&serverTick>=self.dash&&now>=localDashUntil&&driverCheckoutLane(self,arena)<0){
     if(a.x||a.z)self.heading=Math.atan2(a.x,a.z);
     localDashUntil=now+300;
   }
   if(signature!==lastAxes||now-lastSent>=100||dash){
     sequence=(sequence+1)&65535;
-    active.send(encodeInput(sequence,serverTick,a.x,a.z,dash));
+    active.send(encodeInput(sequence,serverTick,a.x,a.z,dash&&!iceMode));
     lastAxes=signature;lastSent=now;dash=false;
   }
-  if(!self||knockedBack)return;
+  if(!self||knockedBack||iceMode===IceMode.Frozen)return;
   const boosting=now<localDashUntil;
   if(!boosting&&(a.x||a.z))self.heading=Math.atan2(a.x,a.z);
-  const speed = serverTick < powerStatus[0] ? SPEED_MULTIPLIER : 1;
+  const speed = iceMode===IceMode.Slow ? ICE_SLOW_MULTIPLIER : serverTick < powerStatus[0] ? SPEED_MULTIPLIER : 1;
   const x=boosting?Math.sin(self.heading)*2:a.x*speed,z=boosting?Math.cos(self.heading)*2:a.z*speed;
   self.vx=x*WALK_SPEED;self.vz=z*WALK_SPEED;
   self.flags=boosting?self.flags|DASHING:self.flags&~DASHING;
@@ -498,16 +515,18 @@ function frame(now:number){
     el('timer').classList.toggle('urgent',seconds<=25);
     text('timer',String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0'));
     const cooldown=Math.max(0,(current.get(seat)?.dash??0)-estimated);
+    const iceSeconds=ice ? Math.max(0, (ice[1]-estimated)/TICK_RATE) : 0;
     const dashButton=el<HTMLButtonElement>('dash');
-    dashButton.classList.toggle('cooldown',cooldown>0);
+    dashButton.classList.toggle('cooldown',cooldown>0||iceSeconds>0);
     dashButton.style.setProperty('--dash-angle', (Math.min(1,cooldown/(5*TICK_RATE))*360)+'deg');
-    dashButton.querySelector('small')!.textContent=cooldown>0?(cooldown/TICK_RATE).toFixed(1)+'s':'Dash';
+    dashButton.querySelector('small')!.textContent=iceSeconds>0?'❄ '+iceSeconds.toFixed(1)+'s':cooldown>0?(cooldown/TICK_RATE).toFixed(1)+'s':'Dash';
     const saleSeconds=flashSale ? Math.max(0,Math.ceil((flashSale[1]-estimated)/TICK_RATE)) : 0;
     el('flash-sale').hidden=saleSeconds===0;
     const saleCountdown=el('flash-sale-seconds');
     if(saleSeconds && saleCountdown.textContent!==saleSeconds+'s')saleCountdown.textContent=saleSeconds+'s';
     const effects:string[]=[];
-    if(powerStatus[0]>estimated)effects.push('⚡ Boost '+Math.ceil((powerStatus[0]-estimated)/TICK_RATE)+'s');
+    if(iceSeconds>0)effects.push('❄ '+(ice?.[2]===IceMode.Frozen?'Frozen':'Slowed')+' '+iceSeconds.toFixed(1)+'s');
+    if(powerStatus[0]>estimated)effects.push(POWER_ART[PowerKind.Speed].icon+' Boost '+Math.ceil((powerStatus[0]-estimated)/TICK_RATE)+'s');
     if(powerStatus[1]>estimated)effects.push('🛡️ Shield '+Math.ceil((powerStatus[1]-estimated)/TICK_RATE)+'s');
     const effectsText=effects.join(' · ');
     const status=el('power-status');
@@ -526,8 +545,9 @@ function frame(now:number){
     chicken[6] === CHICKEN_PHASE.Chase && Math.hypot(chicken[3] / 256 - ownDriver.x, chicken[4] / 256 - ownDriver.z) < 8)) {
     audio.play('chicken', .42); nextChickenCluck = now + 1250;
   }
-  audio.speedRunning(phase === 'playing' && socket?.readyState === WebSocket.OPEN && powerStatus[0] > estimated && Boolean(ownDriver &&
-    !(ownDriver.flags & KNOCKBACK) && Math.hypot(ownDriver.vx, ownDriver.vz) > .3));
+  const moveSpeed = phase==='playing' && socket?.readyState===WebSocket.OPEN && !document.hidden
+    && ownDriver && !(ownDriver.flags & (DASHING | KNOCKBACK)) ? Math.hypot(ownDriver.vx,ownDriver.vz) : 0;
+  audio.movement(moveSpeed, (!ice || ice[1]<=estimated) && powerStatus[0]>estimated);
   lastDrawAt=now;
   view?.render(now/1000,render,seat,cargo,visible,practiceCharacter,estimated,matchCharacters,playerNames,playerPowers,
     phase === 'playing' ? neededGoods : undefined);

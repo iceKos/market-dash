@@ -1,6 +1,8 @@
+import { WALK_SPEED } from '../shared/powerups.ts';
+
 export type GameSound =
   'stage-reveal' | 'click' | 'select' | 'error' | 'start' | 'finish' | 'pickup' | 'dash' |
-  'chicken' | 'chicken-hit' | 'thunder' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning' | 'seoul-sale';
+  'chicken' | 'chicken-hit' | 'thunder' | 'freeze' | 'hit' | 'spill' | 'boost' | 'shield' | 'scan' | 'checkout' | 'warning' | 'seoul-sale';
 
 export const SEOUL_SALE_BEAT_SECONDS = .5;
 const seoulSaleNotes = [74, 78, 81, 86];
@@ -53,9 +55,10 @@ export function createGameAudio() {
   let mode: MusicMode = 'lobby';
   let nextBeat = 0;
   let step = 0;
-  let runningFast = false;
-  let nextRunBeat = 0;
-  let runStep = 0;
+  let movementSpeed = 0;
+  let boostedMovement = false;
+  let nextFootstep = 0;
+  let footstep = 0;
 
   function applyLevels() {
     if (!context || !music || !effects || !master) return;
@@ -133,18 +136,24 @@ export function createGameAudio() {
     }
   }
 
-  function scheduleRunning() {
-    if (!runningFast || !context || !effects || context.state !== 'running' || document.hidden || levels.muted || !levels.effects) return;
+  function scheduleMovement() {
+    if (!movementSpeed || !context || !effects || context.state !== 'running' || document.hidden || levels.muted || !levels.effects) return;
     const now = context.currentTime;
-    if (nextRunBeat < now) nextRunBeat = now + .012;
-    while (nextRunBeat < now + .10) {
-      // Quick footsteps under an electric zip/wind rhythm. Short voices let the
-      // sound stop naturally within about 200 ms when movement or the boost ends.
-      noise(effects, nextRunBeat, .10, 2200, .048, 'highpass');
-      tone(effects, nextRunBeat, runStep % 2 ? 420 : 290, .075, .025, 'sawtooth', runStep % 2 ? 1050 : 760);
-      tone(effects, nextRunBeat, 165, .045, .08, 'sine', 72);
-      nextRunBeat += .12;
-      runStep++;
+    if (nextFootstep < now) nextFootstep = now + .012;
+    const interval = boostedMovement ? .12 : Math.min(.72, .32 * WALK_SPEED / movementSpeed);
+    while (nextFootstep < now + .08) {
+      const alternate = footstep % 2;
+      if (boostedMovement) {
+        noise(effects, nextFootstep, .10, 2200, .048, 'highpass');
+        tone(effects, nextFootstep, alternate ? 420 : 290, .075, .025, 'sawtooth', alternate ? 1050 : 760);
+        tone(effects, nextFootstep, 165, .045, .08, 'sine', 72);
+      } else {
+        noise(effects, nextFootstep, .085, alternate ? 1250 : 950, .085, 'bandpass');
+        tone(effects, nextFootstep, alternate ? 172 : 144, .065, .105, 'sine', 66);
+        tone(effects, nextFootstep + .025, 415, .046, .026, 'triangle', 230);
+      }
+      nextFootstep += interval;
+      footstep++;
     }
   }
 
@@ -168,7 +177,7 @@ export function createGameAudio() {
       effects.connect(master);
       master.connect(limiter).connect(context.destination);
       applyLevels();
-      window.setInterval(() => { scheduleMusic(); scheduleRunning(); }, 55);
+      window.setInterval(() => { scheduleMusic(); scheduleMovement(); }, 55);
     }
     if (context.state === 'suspended') void context.resume().then(scheduleMusic).catch(() => {});
   }
@@ -217,6 +226,11 @@ export function createGameAudio() {
         blip(78,.75,.26,'sine',28);
         blip(1600,.17,.075,'sawtooth',180,.015);
         break;
+      case 'freeze':
+        noise(bus,t,.52,2100,.21*strength,'bandpass');
+        blip(240,.38,.21,'sine',74);
+        notes([88,83,78],.055,.13);
+        break;
       case 'hit':
         noise(bus,t,.12,780,.23*strength,'lowpass');
         blip(138,.16,.23,'triangle',52);
@@ -245,8 +259,15 @@ export function createGameAudio() {
         });
         break;
       case 'shield': notes([76,83,88],.053,.12); break;
-      case 'scan': blip(1280,.085,.115,'sine',1060); break;
-      case 'checkout': notes([76,81,85],.072,.14); break;
+      case 'scan':
+        blip(1480,.063,.18,'sine',1480);
+        blip(1980,.075,.15,'sine',1980,.075);
+        break;
+      case 'checkout':
+        noise(bus,t,.13,840,.13*strength,'bandpass');
+        blip(180,.09,.14,'triangle',83);
+        notes([72,76,84],.079,.18);
+        break;
       case 'warning': blip(760,.10,.13,'triangle',670); break;
     }
   }
@@ -254,12 +275,16 @@ export function createGameAudio() {
   document.addEventListener('visibilitychange', applyLevels);
   return {
     unlock, play,
-    speedRunning(active: boolean) {
-      if (active === runningFast) return;
-      runningFast = active;
-      nextRunBeat = 0;
-      runStep = 0;
-      if (active) scheduleRunning();
+    movement(speed: number, boosted = false) {
+      const nextSpeed = speed > .3 ? speed : 0;
+      const nextBoost = nextSpeed > 0 && boosted;
+      const changed = Boolean(nextSpeed) !== Boolean(movementSpeed) || nextBoost !== boostedMovement;
+      movementSpeed = nextSpeed;
+      boostedMovement = nextBoost;
+      if (!changed) return;
+      nextFootstep = 0;
+      footstep = 0;
+      scheduleMovement();
     },
     musicMode(next: MusicMode) {
       if (mode === next) return;

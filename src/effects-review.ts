@@ -1,9 +1,9 @@
 import '@fontsource-variable/outfit';
 import { market } from './scene.ts';
 import { createGameAudio } from './audio.ts';
-import { ARENAS, stageId, TICK_RATE } from '../shared/game.ts';
-import { WALK_SPEED, SPEED_MULTIPLIER, PowerKind, CHICKEN_PHASE, CHICKEN_SPEED } from '../shared/powerups.ts';
-import type { ThunderStrike, ChickenSnapshot } from '../shared/powerups.ts';
+import { ARENAS, CHECKOUT_TICKS, stageId, TICK_RATE } from '../shared/game.ts';
+import { WALK_SPEED, SPEED_MULTIPLIER, PowerKind, CHICKEN_PHASE, CHICKEN_SPEED, ICE_SLOW_MULTIPLIER, ICE_TICKS, IceMode } from '../shared/powerups.ts';
+import type { ThunderStrike, ChickenSnapshot, IceWave, IceStatus } from '../shared/powerups.ts';
 import { packCart } from '../shared/protocol.ts';
 import { DASHING, KNOCKBACK, HIT_TAKEN, HIT_DIRECTION_SHIFT } from '../shared/protocol.ts';
 import type { Driver } from '../shared/protocol.ts';
@@ -26,10 +26,25 @@ let thunder: ThunderStrike[] = [], thunderId = 0, thunderHoldUntil = 0;
 let chickenId = 0;
 let chickenDemo: { id: number; x: number; z: number; heading: number; phase: number; phaseTick: number; expires: number } | undefined;
 let chickenPushUntil = 0, chickenPushDirection = 1, nextDemoCluck = 0;
+let iceWave: IceWave | undefined, iceId = 0;
+let checkoutEnd = 0, checkoutDoneUntil = 0;
 const status = document.getElementById('effects-status')!;
 function activate(kind: string) {
   audio.unlock();
   const now = performance.now() / 1000;
+  if (kind === 'checkout') {
+    checkoutEnd = now + CHECKOUT_TICKS / TICK_RATE;
+    checkoutDoneUntil = 0;
+    audio.play('scan');
+  }
+  if (kind === 'ice') {
+    thunder = []; thunderHoldUntil = 0; chickenDemo = undefined; chickenPushUntil = 0;
+    iceWave = { id: ++iceId, caster: 0, tick: now * TICK_RATE, x: player.x, z: player.z };
+    states.set(2, { ...player, x: 8.7, z: 14, vx: 0, vz: 0, heading: 0, flags: 1 });
+    states.set(3, { ...player, x: 20, z: 14, vx: 0, heading: 0, flags: 1 });
+    visible.add(2); visible.add(3);
+    audio.play('freeze');
+  }
   if (kind === 'chicken') {
     thunder = []; thunderHoldUntil = 0;
     const startX = Math.max(2, Math.min(26, player.x - direction * 5));
@@ -39,6 +54,7 @@ function activate(kind: string) {
     audio.play('chicken'); nextDemoCluck = now + 1.2;
   }
   if (kind === 'thunder') {
+    iceWave = undefined;
     chickenDemo = undefined;
     audio.play('thunder'); thunderHoldUntil = now + 1.8;
     for (let seat = 1; seat <= 5; seat++) {
@@ -54,26 +70,44 @@ function activate(kind: string) {
   if (kind === 'speed' || kind === 'combo') { speedEnd = now + 4; audio.play('boost'); }
   if (kind === 'shield' || kind === 'combo') { shieldEnd = now + 9; audio.play('shield'); }
 }
-for (const kind of ['dash', 'speed', 'shield', 'chicken', 'thunder', 'combo']) document.getElementById('preview-' + kind)!.onclick = () => activate(kind);
+for (const kind of ['dash', 'speed', 'shield', 'chicken', 'thunder', 'ice', 'checkout', 'combo']) document.getElementById('preview-' + kind)!.onclick = () => activate(kind);
 document.getElementById('preview-moving')!.onclick = event => {
   audio.unlock(); moving = !moving;
   const button = event.currentTarget as HTMLButtonElement;
   button.setAttribute('aria-pressed', String(moving)); button.textContent = `Movement: ${moving ? 'on' : 'off'}`;
 };
-document.getElementById('preview-clear')!.onclick = () => { dashEnd = speedEnd = shieldEnd = thunderHoldUntil = 0; thunder = []; chickenDemo = undefined; chickenPushUntil = 0; };
+document.getElementById('preview-clear')!.onclick = () => { dashEnd = speedEnd = shieldEnd = thunderHoldUntil = checkoutEnd = checkoutDoneUntil = 0; thunder = []; chickenDemo = undefined; chickenPushUntil = 0; iceWave = undefined; };
 document.getElementById('stage')!.onchange = event => {
   view.setArena(ARENAS[stageId((event.target as HTMLSelectElement).value)]);
-  player.x = 12; direction = 1; dashEnd = speedEnd = shieldEnd = thunderHoldUntil = 0; thunder = []; chickenDemo = undefined; chickenPushUntil = 0;
+  player.x = 12; direction = 1; dashEnd = speedEnd = shieldEnd = thunderHoldUntil = checkoutEnd = checkoutDoneUntil = 0; thunder = []; chickenDemo = undefined; chickenPushUntil = 0; iceWave = undefined;
   view.updateWorld(0, []);
 };
-document.addEventListener('visibilitychange', () => { if (document.hidden) audio.speedRunning(false); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) audio.movement(0); });
 function frame(nowMs: number) {
   const now = nowMs / 1000, dt = lastFrame ? Math.min(.05, now - lastFrame) : 0;
   lastFrame = now;
   const boosted = speedEnd > now, dashing = dashEnd > now, shielded = shieldEnd > now;
   const storm = now < thunderHoldUntil;
-  if (!storm) { thunder = []; for (let seat = 1; seat <= 5; seat++) { if (seat !== 1 || !chickenDemo) { states.delete(seat); visible.delete(seat); } } }
-  const speed = moving && !storm ? WALK_SPEED * (dashing ? 2 : boosted ? SPEED_MULTIPLIER : 1) : 0;
+  if (checkoutEnd && now >= checkoutEnd) {
+    checkoutEnd = 0;
+    checkoutDoneUntil = now + 1;
+    audio.play('checkout');
+  }
+  if (iceWave && now * TICK_RATE >= iceWave.tick + ICE_TICKS) iceWave = undefined;
+  const ice: IceStatus[] = iceWave ? [[2, iceWave.tick + ICE_TICKS, IceMode.Frozen], [3, iceWave.tick + ICE_TICKS, IceMode.Slow]] : [];
+  if (!storm) {
+    thunder = [];
+    for (let seat = 1; seat <= 5; seat++) {
+      if ((seat === 1 && chickenDemo) || (iceWave && (seat === 2 || seat === 3))) continue;
+      states.delete(seat); visible.delete(seat);
+    }
+  }
+  if (iceWave) {
+    const slowed = states.get(3)!;
+    slowed.vz = WALK_SPEED * ICE_SLOW_MULTIPLIER;
+    slowed.z += slowed.vz * dt;
+  }
+  const speed = moving && !storm && !checkoutEnd ? WALK_SPEED * (dashing ? 2 : boosted ? SPEED_MULTIPLIER : 1) : 0;
   const pushed = now < chickenPushUntil;
   player.x += (pushed ? chickenPushDirection * 12 * Math.max(0, (chickenPushUntil - now) / .3) : speed * direction) * dt;
   if (player.x > 19 || player.x < 9) { player.x = Math.max(9, Math.min(19, player.x)); direction *= -1; }
@@ -103,10 +137,10 @@ function frame(nowMs: number) {
   }
   powers.set(0, [speedEnd * TICK_RATE, shieldEnd * TICK_RATE]);
   if (storm) powers.set(4, [0, thunderHoldUntil * TICK_RATE]); else powers.delete(4);
-  audio.speedRunning(boosted && moving && !storm);
-  status.textContent = [chickenDemo ? chickenDemo.phase === CHICKEN_PHASE.Chase ? 'Chicken on your tail!' : chickenDemo.phase === CHICKEN_PHASE.Blocked ? 'Shield blocked the chicken!' : 'Peck! Groceries stay safe.' : '', storm ? 'THUNDERSTORM! 4 carts wiped · 1 shield blocked' : '', dashing ? 'Dash' : '', boosted ? `Speed ×${SPEED_MULTIPLIER} · ${(speedEnd - now).toFixed(1)}s` : '',
+  audio.movement(!dashing && !pushed && !document.hidden ? speed : 0, boosted);
+  status.textContent = [checkoutEnd ? 'Scanning' : checkoutDoneUntil > now ? 'Checkout complete' : '', iceWave ? 'Deep Freeze · Rival 2 frozen · Rival 3 slowed by ice after shielding' : '', chickenDemo ? chickenDemo.phase === CHICKEN_PHASE.Chase ? 'Chicken on your tail!' : chickenDemo.phase === CHICKEN_PHASE.Blocked ? 'Shield blocked the chicken!' : 'Peck! Groceries stay safe.' : '', storm ? 'THUNDERSTORM! 4 carts wiped · 1 shield blocked' : '', dashing ? 'Dash' : '', boosted ? `Speed ×${SPEED_MULTIPLIER} · ${(speedEnd - now).toFixed(1)}s` : '',
     shielded ? `Shield · ${(shieldEnd - now).toFixed(1)}s` : ''].filter(Boolean).join(' · ') || 'Choose an effect';
-  view.updateWorld(0, [], [[999, 14, 12, PowerKind.Thunder], [998, 11, 14, PowerKind.Chicken]], 0, undefined, undefined, [], undefined, thunder, chickens);
+  view.updateWorld(0, [], [[999, 14, 12, PowerKind.Thunder], [998, 11, 14, PowerKind.Chicken], [997, 17, 14, PowerKind.Ice], [996, 14, 15, PowerKind.Speed]], 0, undefined, undefined, [], undefined, thunder, chickens, ice, iceWave);
   view.render(now, states, 0, new Map(), visible, 0, now * TICK_RATE, undefined, new Map([[0, 'FX preview'], [1, 'Rival 1'], [2, 'Rival 2'], [3, 'Rival 3'], [4, 'Shielded'], [5, 'Storm caster']]), powers);
   requestAnimationFrame(frame);
 }
