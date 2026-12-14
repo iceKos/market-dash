@@ -1,4 +1,6 @@
-import { STAGE_ART, artUrl } from './art.ts';
+import { RemoteClock } from './remote-clock.ts';
+import { packedUrl } from './sprites.ts';
+import { STAGE_ART } from './art.ts';
 import '@fontsource-variable/outfit';
 import './style.css';
 import { createGameAudio } from './audio.ts';
@@ -7,7 +9,7 @@ import { createMatchSetup } from './match-setup.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS, COLORS, FLASH_SALE_TICKS, stageId, MATCH_TICKS, TICK_RATE, driverCheckoutLane, legal, moveDriver } from '../shared/game.ts';
 import type { FlashSale, StageId } from '../shared/game.ts';
-import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, readDriver, RECORD, STATE, unpackCart } from '../shared/protocol.ts';
+import { DASHING, HIT_TAKEN, HIT_LANDED, KNOCKBACK, encodeInput, HEADER, KEYFRAME, SYNC_VERSION, decodeDrivers, unpackCart } from '../shared/protocol.ts';
 import { THUNDER_STUN_TICKS, POWER_ART, PowerKind, SPEED_MULTIPLIER, WALK_SPEED, CHICKEN_PHASE, ICE_SLOW_MULTIPLIER, IceMode } from '../shared/powerups.ts';
 import type { Blast, PowerPickup, PowerStatus, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import type { Driver } from '../shared/protocol.ts';
@@ -81,9 +83,11 @@ function changeStage(value: unknown) {
 }
 let phase:'lobby'|'playing'|'finished'='lobby';
 let serverTick=0,receivedAt=performance.now(),baseline=-1,sequence=0;
-const held=new Set<string>(),current=new Map<number,Driver>(),visible=new Set<number>(),cargo=new Map<number,number[]>();
+let current=new Map<number,Driver>();
+const held=new Set<string>(),visible=new Set<number>(),cargo=new Map<number,number[]>();
 let neededGoods: number[] = [];
-const samples:{ at:number; tick:number; states:Map<number,Driver> }[]=[];
+let remoteClock=new RemoteClock();
+const samples:{ at:number; states:Map<number,Driver> }[]=[];
 let predicted:Driver|undefined,pending:{seq:number;x:number;z:number;heading:number}[]=[];
 let dash=false,lastSent=0,lastAxes='',nextInput=0,localDashUntil=0,delivery=0;
 let touchX=0,touchZ=0;
@@ -111,7 +115,18 @@ let view:ReturnType<typeof market>|undefined;
 try{view=market(el('scene'),audio.musicTime);}
 catch{el('notice').textContent='Your browser could not display the game.';}
 type UI = {powers?:[number,number,number][];players:[number,string,number,number,boolean,number?][];order:number[];cart:number[];delivered:number[];delivery:number;stock:number;drops:number[][];powerups?:PowerPickup[];power?:PowerStatus;checkout?:number;sales?:number[];scans?:[number,number][];blasts?:Blast[];thunder?:ThunderStrike[];chickens?:ChickenSnapshot[];flashSale?:FlashSale;ice?:IceStatus[];iceWave?:IceWave};
-function text(id:string,value:string){el(id).textContent=value;}
+let compact=false;
+let snapshot:UI|undefined;
+let resyncing=false;
+function requestSync(){
+  if(resyncing || socket?.readyState!==WebSocket.OPEN)return;
+  resyncing=true;
+  write({type:'resync'});
+}
+function text(id:string,value:string){
+  const node=el(id);
+  if(node.textContent!==value)node.textContent=value;
+}
 function line(value:string){const li=document.createElement('li');li.textContent=value;return li;}
 const matchSetup = createMatchSetup(el('match-setup'), {
   pick: character => write({type:'pick-character',character}),
@@ -144,10 +159,12 @@ function mode(next:typeof phase){
 function write(message:unknown){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(message));}
 function resetStream(){
   view?.resetMotion();
+  snapshot=undefined; compact=false; resyncing=false;
   playerPowers.clear();
   ice=undefined;stunUntil=0;lastIceWave=0;
   neededGoods = [];
-  baseline=-1;current.clear();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
+  remoteClock=new RemoteClock();
+  baseline=-1;current=new Map();samples.length=0;pending=[];predicted=undefined;predictionAt=correctionX=correctionZ=lastDrawAt=0;sequence=0;
   lastAxes='';nextInput=0;localDashUntil=0;
   audioSnapshotReady=false; lastCountdown=Infinity; lastSoundFlags=undefined; knownBlasts.clear(); knownThunder.clear(); knownChickenPhases.clear(); currentChickens = []; currentPowers = []; nextChickenCluck = 0;
 }
@@ -155,7 +172,7 @@ function connect(message:Record<string,unknown>,resume=false,requestedStage?:Sta
   if(socket&&socket.readyState<2)return;
   const ws=new WebSocket(endpoint);socket=ws;ws.binaryType='arraybuffer';
   resetStream();
-  ws.onopen=()=>write(message);
+  ws.onopen=()=>write({...message,sync:SYNC_VERSION});
   ws.onmessage=event=>{
     if(socket!==ws)return;
     if(typeof event.data==='string'){
@@ -200,6 +217,7 @@ function receive(msg:any){
     if(phase==='playing'){el('connection').hidden=false;text('connection',msg.message);}
     if(!token&&socket?.readyState===WebSocket.OPEN)socket.close();
   }else if(msg.type==='joined'){
+    compact=msg.sync===SYNC_VERSION;
     seat=msg.seat;room=msg.room;token=msg.token;
     if(!launchToken || msg.phase!=='lobby')changeStage(msg.stage);
     updateCharacters(msg.characters);
@@ -210,6 +228,7 @@ function receive(msg:any){
     mode(msg.phase);
     el('join').hidden=true;el('waiting').hidden=false;
   }else if(msg.type==='setup'){
+    if(msg.phase==='revealing' && msg.stage)view?.preloadStage(ARENAS[stageId(msg.stage)]);
     if(msg.phase==='selecting')changeStage(msg.stage);
     for(const player of msg.players)if(player.character!==null)view?.preloadCharacter(player.character);
     el('lobby').hidden=true;
@@ -223,6 +242,7 @@ function receive(msg:any){
     el('lobby').hidden=true;
     matchSetup.cancel(msg.message);
   }else if(msg.type==='lobby'){
+    if (!msg.platform) for (const p of msg.players) view?.preloadCharacter(p.seat);
     el('roster').replaceChildren(...msg.players.map((p:{seat:number;name:string;online:boolean})=>line(
       (p.seat===seat?'🛒 ':'')+p.name+(p.online?'':' · Reconnecting'))));
     el<HTMLButtonElement>('start').hidden=msg.platform||msg.host!==seat;
@@ -233,7 +253,17 @@ function receive(msg:any){
     updateCharacters(msg.characters);
     mode('playing');audio.play('start');serverTick=0;receivedAt=performance.now();text('timer','04:00');
   }else if(msg.type==='ui'){
+    resyncing=false;
+    snapshot=msg;
     updateUI(msg);
+  }else if(msg.type==='patch'){
+    if(!snapshot || resyncing){requestSync();return;}
+    const previous=snapshot;
+    const {type,...changes}=msg;
+    // null clears expired optional events, omitted fields retain their references.
+    for(const key of Object.keys(changes))if(changes[key]===null)changes[key]=undefined;
+    snapshot={...previous,...changes} as UI;
+    updateUI(snapshot,previous);
   }else if(msg.type==='result'){
     shouldRetry=false;mode('finished');audio.play('finish');
     el('ranks').replaceChildren(...msg.players.map((p:{rank:number;name:string;score:number;forfeited:boolean})=>
@@ -241,7 +271,7 @@ function receive(msg:any){
     if(launchToken)toPlatform({type:'ended'});
   }
 }
-function updateUI(msg:UI){
+function updateUI(msg:UI,previous?:UI){
   const nextIce = msg.ice?.find(([id]) => id === seat);
   // Use the server's strike tick, including when rejoining midway through a stun.
   let nextStun = 0;
@@ -280,62 +310,68 @@ function updateUI(msg:UI){
     knownBlasts=new Set((msg.blasts??[]).map(([id])=>id));
     lastScore=ownScore?.[2]??0;
   }
-  neededGoods = msg.order.flatMap((required, type) =>
-    required > (msg.delivered[type] ?? 0) + (msg.cart[type] ?? 0) ? [type] : []);
-  const rows=msg.order.flatMap((number,i)=>{
-    if(!number)return [];
-    const li=document.createElement('li'),label=document.createElement('span'),counts=document.createElement('b');
-    const icon=document.createElement('span');
-    icon.className='order-icon';
-    icon.setAttribute('aria-hidden','true');
-    const image=new Image();
-    image.alt='';
-    image.src=artUrl(STAGE_ART[arena.id].receipts[i]);
-    image.onerror=()=>{icon.textContent=arena.goods[i][1];};
-    icon.append(image);
-    label.className='order-name';
-    label.textContent=arena.goods[i][0];
-    counts.textContent=msg.delivered[i]+'/'+number+(msg.cart[i]?'  +'+msg.cart[i]:'');
-    if(msg.delivered[i]>=number)li.className='done';
-    li.append(icon,label,counts);
-    if(li.classList.contains('done')){
-      const check=document.createElement('span');
-      check.className='order-check';
-      check.setAttribute('aria-label','Delivered');
-      check.textContent='✓';
-      li.append(check);
-    }
-    return [li];
-  });
-  el('order').replaceChildren(...rows);
-  const total = msg.order.reduce((sum, count) => sum + count, 0);
-  const delivered = msg.order.reduce((sum, count, i) => sum + Math.min(count, msg.delivered[i]), 0);
-  text('order-progress', delivered + '/' + total);
-  visible.clear();
-  cargo.clear();
-  playerNames.clear();
-  const standings = [...msg.players].sort((a, b) => b[2] - a[2] || a[0] - b[0]);
-  el('scores').replaceChildren(...standings.map(([id,name,score,_count,left,packed])=>{
-    const counts = id === seat ? msg.cart : unpackCart(packed ?? 0, arena.goods.length);
-    cargo.set(id, arena.goods.flatMap((_, type) => Array<number>(counts[type] ?? 0).fill(type)));
-    if(!left)visible.add(id);
-    playerNames.set(id,name);
-    const li=document.createElement('li'),dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');
-    dot.style.backgroundColor='#'+COLORS[id].toString(16);label.textContent=name;value.textContent=String(score);
-    li.append(dot,label);
-    if(id===seat){
-      li.className='own';
-      const badge=document.createElement('strong');
-      badge.className='score-you';
-      badge.textContent='YOU';
-      li.append(badge);
-    }
-    li.append(value);
-    return li;
-  }));
-  playerPowers.clear();
-  for (const [id, speed, shield] of msg.powers ?? []) playerPowers.set(id, [speed, shield]);
-  if (msg.power) playerPowers.set(seat, [msg.power[0], msg.power[1]]);
+  if (!previous || previous.order!==msg.order || previous.cart!==msg.cart || previous.delivered!==msg.delivered) {
+    neededGoods = msg.order.flatMap((required, type) =>
+      required > (msg.delivered[type] ?? 0) + (msg.cart[type] ?? 0) ? [type] : []);
+    const rows=msg.order.flatMap((number,i)=>{
+      if(!number)return [];
+      const li=document.createElement('li'),label=document.createElement('span'),counts=document.createElement('b');
+      const icon=document.createElement('span');
+      icon.className='order-icon';
+      icon.setAttribute('aria-hidden','true');
+      const image=new Image();
+      image.alt='';
+      image.src=packedUrl(STAGE_ART[arena.id].receipts[i]);
+      image.onerror=()=>{icon.textContent=arena.goods[i][1];};
+      icon.append(image);
+      label.className='order-name';
+      label.textContent=arena.goods[i][0];
+      counts.textContent=msg.delivered[i]+'/'+number+(msg.cart[i]?'  +'+msg.cart[i]:'');
+      if(msg.delivered[i]>=number)li.className='done';
+      li.append(icon,label,counts);
+      if(li.classList.contains('done')){
+        const check=document.createElement('span');
+        check.className='order-check';
+        check.setAttribute('aria-label','Delivered');
+        check.textContent='✓';
+        li.append(check);
+      }
+      return [li];
+    });
+    el('order').replaceChildren(...rows);
+    const total = msg.order.reduce((sum, count) => sum + count, 0);
+    const delivered = msg.order.reduce((sum, count, i) => sum + Math.min(count, msg.delivered[i]), 0);
+    text('order-progress', delivered + '/' + total);
+  }
+  if (!previous || previous.players!==msg.players || previous.cart!==msg.cart) {
+    visible.clear();
+    cargo.clear();
+    playerNames.clear();
+    const standings = [...msg.players].sort((a, b) => b[2] - a[2] || a[0] - b[0]);
+    el('scores').replaceChildren(...standings.map(([id,name,score,_count,left,packed])=>{
+      const counts = id === seat ? msg.cart : unpackCart(packed ?? 0, arena.goods.length);
+      cargo.set(id, arena.goods.flatMap((_, type) => Array<number>(counts[type] ?? 0).fill(type)));
+      if(!left)visible.add(id);
+      playerNames.set(id,name);
+      const li=document.createElement('li'),dot=document.createElement('i'),label=document.createElement('span'),value=document.createElement('b');
+      dot.style.backgroundColor='#'+COLORS[id].toString(16);label.textContent=name;value.textContent=String(score);
+      li.append(dot,label);
+      if(id===seat){
+        li.className='own';
+        const badge=document.createElement('strong');
+        badge.className='score-you';
+        badge.textContent='YOU';
+        li.append(badge);
+      }
+      li.append(value);
+      return li;
+    }));
+  }
+  if (!previous || previous.powers!==msg.powers || previous.power!==msg.power) {
+    playerPowers.clear();
+    for (const [id, speed, shield] of msg.powers ?? []) playerPowers.set(id, [speed, shield]);
+    if (msg.power) playerPowers.set(seat, [msg.power[0], msg.power[1]]);
+  }
   delivery=msg.delivery;
   const nextPower=msg.power;
   if(nextPower){
@@ -411,16 +447,15 @@ function visualPrediction(player:Driver, now:number){
   return visual;
 }
 function state(bytes:ArrayBuffer){
-  if(bytes.byteLength<HEADER)return;
-  const data=new DataView(bytes), mask=data.getUint8(7), keyframe=Boolean(data.getUint8(8)&1);
-  if(data.getUint8(0)!==STATE||bytes.byteLength!==HEADER+RECORD*mask.toString(2).replace(/0/g,'').length)return;
-  if(!keyframe&&data.getUint16(3,true)!==baseline){write({type:'resync'});return;}
+  if(bytes.byteLength<HEADER)return requestSync();
+  const data=new DataView(bytes), keyframe=Boolean(data.getUint8(8)&KEYFRAME);
+  if(!keyframe && (resyncing || data.getUint16(3,true)!==baseline))return requestSync();
+  const decoded=decodeDrivers(data,current);
+  if(!decoded)return requestSync();
   const now = performance.now();
   const before = predicted && visualPrediction(predicted, now);
   serverTick=data.getUint16(1,true);receivedAt=now;baseline=serverTick;
-  if(keyframe)current.clear();
-  let offset=HEADER;
-  for(let i=0;i<6;i++)if(mask&1<<i){current.set(i,readDriver(data,offset));offset+=RECORD;}
+  current=decoded;
   const self=current.get(seat),ack=data.getUint16(5,true);
   if(self){
     if(phase==='playing'&&lastSoundFlags!==undefined){
@@ -454,11 +489,7 @@ function state(bytes:ArrayBuffer){
     }
     predicted=correction;
   }
-  const previous=samples.at(-1);
-  const expected=previous ? previous.at+(serverTick-previous.tick)*TICK_MS : receivedAt;
-  // Space remote samples by simulation ticks, with a gradual adjustment for network jitter.
-  const arrivalError=Math.max(-60,Math.min(60,receivedAt-expected));
-  samples.push({at:expected+arrivalError*.15,tick:serverTick,states:new Map(current)});
+  samples.push({at:remoteClock.sample(serverTick,receivedAt),states:current});
   if(samples.length>12)samples.shift();
 }
 function axes(){
@@ -484,7 +515,7 @@ function control(now:number){
   }
   if(signature!==lastAxes||now-lastSent>=100||dash){
     sequence=(sequence+1)&65535;
-    active.send(encodeInput(sequence,serverTick,a.x,a.z,dash&&!iceMode));
+    active.send(encodeInput(sequence,serverTick,a.x,a.z,dash&&!iceMode,compact));
     lastAxes=signature;lastSent=now;dash=false;
   }
   if(!self||knockedBack||immobilized())return;
@@ -506,7 +537,7 @@ function control(now:number){
   if(pending.length>12)pending.shift();
 }
 function frame(now:number){
-  const target=now-100;
+  const target=remoteClock.target(now);
   while(samples.length>2&&samples[1].at<=target)samples.shift();
   let render=current;
   if(samples.length>=2){
@@ -615,7 +646,7 @@ practicePicker.replaceChildren(...CHARACTERS.map((character, index) => {
 
   const portrait = new Image(64, 64);
   portrait.alt = '';
-  portrait.src = import.meta.env.BASE_URL + 'art/portraits/' + character.portrait + '.png';
+  portrait.src = packedUrl('art/portraits/' + character.portrait + '.png');
 
   const name = document.createElement('span');
   name.className = 'character-name';

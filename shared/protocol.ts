@@ -1,5 +1,10 @@
 export const INPUT = 1;
 export const STATE = 2;
+export const SYNC_VERSION = 2;
+export const KEYFRAME = 1;
+export const FIELD_DELTA = 2;
+const SHORT_INPUT = 3;
+const SHORT_DASH = 4;
 export const HEADER = 9;
 export const RECORD = 14;
 export const DASHING = 1 << 1;
@@ -8,7 +13,11 @@ export const HIT_LANDED = 1 << 3;
 export const HIT_DIRECTION_SHIFT = 4;
 export const KNOCKBACK = 1 << 7;
 export type Driver = { x:number;z:number;vx:number;vz:number;heading:number;flags:number;dash:number;shield:number };
-export function encodeInput(sequence:number,tick:number,x:number,z:number,dash:boolean) {
+export function encodeInput(sequence:number,tick:number,x:number,z:number,dash:boolean,compact=false) {
+  if (compact) {
+    // The simulation only consumes sequence, axes and the dash edge.
+    return Uint8Array.of(dash ? SHORT_DASH : SHORT_INPUT,sequence,sequence>>>8,Math.round(x*127),Math.round(z*127)).buffer;
+  }
   const data = new DataView(new ArrayBuffer(8));
   data.setUint8(0, INPUT);
   data.setUint16(1, sequence, true);
@@ -19,13 +28,14 @@ export function encodeInput(sequence:number,tick:number,x:number,z:number,dash:b
   return data.buffer;
 }
 export function readInput(data: Uint8Array) {
-  if (data.byteLength !== 8 || data[0] !== INPUT || data[7] > 1) return;
+  const compact=data.byteLength===5 && (data[0]===SHORT_INPUT || data[0]===SHORT_DASH);
+  if (!compact && (data.byteLength !== 8 || data[0] !== INPUT || data[7] > 1)) return;
   const v = new DataView(data.buffer,data.byteOffset,data.byteLength);
-  const x = v.getInt8(5) / 127;
-  const z = v.getInt8(6) / 127;
+  const x = v.getInt8(compact ? 3 : 5) / 127;
+  const z = v.getInt8(compact ? 4 : 6) / 127;
   if (Math.abs(x) > 1 || Math.abs(z) > 1) return;
   const length = Math.max(1,Math.hypot(x,z));
-  return { seq:v.getUint16(1,true), x:x/length, z:z/length, dash:data[7] === 1 };
+  return { seq:v.getUint16(1,true), x:x/length, z:z/length, dash:compact ? data[0]===SHORT_DASH : data[7] === 1 };
 }
 export function writeDriver(p:Driver) {
   const bytes = new Uint8Array(RECORD);
@@ -53,4 +63,53 @@ export function packCart(counts: readonly number[]) {
 
 export function unpackCart(packed: number, productCount: number) {
   return Array.from({ length: productCount }, (_, type) => (packed >>> (type * 3)) & 7);
+}
+
+
+// One bit per quantized field. Changed values are absolute, never integrated.
+const offsets = [0,2,4,6,8,9,10,12,RECORD];
+export function driverDelta(current:Uint8Array, previous:Uint8Array) {
+  const bytes = new Uint8Array(RECORD+1);
+  let end=1;
+  for (let field=0;field<8;field++) {
+    const start=offsets[field], last=offsets[field+1]-1;
+    if (current[start]===previous[start] && current[last]===previous[last]) continue;
+    bytes[0]|=1<<field;
+    bytes[end++]=current[start];
+    if (last!==start) bytes[end++]=current[last];
+  }
+  return end===1 ? undefined : bytes.subarray(0,end);
+}
+
+// Decode into a fresh map so malformed packets cannot damage the last baseline
+// or mutate snapshots still being interpolated.
+export function decodeDrivers(data:DataView, current:ReadonlyMap<number,Driver>) {
+  if (data.byteLength<HEADER || data.getUint8(0)!==STATE) return;
+  const seats=data.getUint8(7), flags=data.getUint8(8);
+  if (seats>63 || flags>FIELD_DELTA) return;
+  const next=flags===KEYFRAME ? new Map<number,Driver>() : new Map(current);
+  let offset=HEADER;
+  for(let seat=0;seat<6;seat++) {
+    if (!(seats & 1<<seat)) continue;
+    if (flags!==FIELD_DELTA) {
+      if (offset+RECORD>data.byteLength) return;
+      next.set(seat,readDriver(data,offset));
+      offset+=RECORD;
+      continue;
+    }
+    const previous=current.get(seat);
+    if (!previous || offset>=data.byteLength) return;
+    const fields=data.getUint8(offset++);
+    if (!fields) return;
+    const bytes=writeDriver(previous);
+    for (let i=0;i<8;i++) {
+      if (!(fields & 1<<i)) continue;
+      for(let j=offsets[i];j<offsets[i+1];j++) {
+        if (offset>=data.byteLength) return;
+        bytes[j]=data.getUint8(offset++);
+      }
+    }
+    next.set(seat,readDriver(new DataView(bytes.buffer),0));
+  }
+  return offset===data.byteLength ? next : undefined;
 }

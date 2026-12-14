@@ -1,4 +1,4 @@
-import { chickenSnapshot } from './chickens.ts';
+import { roomFrame, newStream } from './sync.ts';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
@@ -7,12 +7,11 @@ import fs from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createNakaPlatform, fileResultStore } from './naka-platform.ts';
-import { ARENAS, MATCH_TICKS, TICK_RATE, driverCheckoutLane, stageId } from '../shared/game.ts';
+import { ARENAS, MATCH_TICKS, TICK_RATE, stageId } from '../shared/game.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { CHARACTER_PICK_MS, PARTY_JOIN_MS, STAGE_REVEAL_MS, STAGE_VOTE_MS, isMatchStage, leadingStages } from '../shared/match-setup.ts';
 import type { SetupSnapshot } from '../shared/match-setup.ts';
-import { HEADER, STATE, writeDriver, readInput, packCart } from '../shared/protocol.ts';
-import { powerPickup, powerStatus } from './powerups.ts';
+import { SYNC_VERSION, readInput } from '../shared/protocol.ts';
 import { newPlayer, rankings, step } from './simulation.ts';
 import type { Player, Room } from './simulation.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -37,11 +36,31 @@ async function serve(req:IncomingMessage,res:ServerResponse) {
   if(path==='/healthz'){res.writeHead(200,{'content-type':'text/plain'}).end('ok');return;}
   const file=resolve(dist,'.'+(path==='/'?'/index.html':path));
   if(!file.startsWith(dist+sep)||!mime[extname(file)]){res.writeHead(404).end();return;}
-  const info=await stat(file).catch(()=>undefined);
+  const text=/\.(js|css|html)$/.test(file);
+  let source=file;
+  if(text){
+    res.setHeader('Vary','Accept-Encoding');
+    const accepted = (req.headers['accept-encoding'] ?? '').toLowerCase().split(',').map(value=>value.trim());
+    for (const codec of ['br','gzip']) {
+      if (!accepted.some(value=>value.split(';')[0].trim()===codec && !/;\s*q=0(?:\.0*)?$/.test(value))) continue;
+      const candidate=file+(codec==='br'?'.br':'.gz');
+      if (!(await stat(candidate).catch(()=>undefined))?.isFile()) continue;
+      source=candidate;
+      res.setHeader('Content-Encoding',codec);
+      break;
+    }
+  }
+  const info=await stat(source).catch(()=>undefined);
   if(!info?.isFile()){res.writeHead(404).end();return;}
+  // Only Vite's content-addressed outputs can safely skip revalidation.
+  const immutable=file.startsWith(resolve(dist,'assets')+sep);
+  const etag='W/"'+info.size.toString(16)+'-'+info.mtimeMs.toString(16)+'"';
+  res.setHeader('Cache-Control',immutable?'public, max-age=31536000, immutable':'no-cache');
+  res.setHeader('ETag',etag);
+  if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
   res.writeHead(200,{'content-type':mime[extname(file)],'content-length':info.size,'x-content-type-options':'nosniff'});
   if(req.method==='HEAD')res.end();
-  else createReadStream(file).on('error',()=>res.destroy()).pipe(res);
+  else createReadStream(source).on('error',()=>res.destroy()).pipe(res);
 }
 const server=createServer((req,res)=>void serve(req,res).catch(()=>res.writeHead(400).end()));
 const wss=new WebSocketServer({noServer:true,maxPayload:8192,perMessageDeflate:false});
@@ -53,7 +72,7 @@ server.on('upgrade',(req,socket,head)=>{
   }catch{socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');}
 });
 type Peer = { room?:Room;player?:Player; busy:boolean; last:number; received:boolean; budget:number; window:number;
-  previous:Map<number,Uint8Array>; baseline:number; sent:boolean; ui:string; lastAck:number };
+  stream:ReturnType<typeof newStream> };
 const peers=new Map<WebSocket,Peer>();
 function send(ws:WebSocket,data:unknown) {
   if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(data));
@@ -80,7 +99,7 @@ function attach(ws:WebSocket,peer:Peer,r:Room,p:Player){
   old?.close(4001,'Replaced');
   Object.assign(peer,{room:r,player:p,received:false});
   r.activity=Date.now();
-  send(ws,{type:'joined',room:r.id,seat:p.seat,token:p.token,phase:r.phase,practice:r.practice,stage:r.arena.id,
+  send(ws,{type:'joined',sync:peer.stream.compact?SYNC_VERSION:undefined,room:r.id,seat:p.seat,token:p.token,phase:r.phase,practice:r.practice,stage:r.arena.id,
     characters:r.platform ? characterPicks(r) : undefined});
   if(r.phase==='lobby'){
     if(r.platform)announceSetup(r);
@@ -211,7 +230,7 @@ async function handle(ws:WebSocket,peer:Peer,data:Buffer,isBinary:boolean) {
   }
   const msg=JSON.parse(data.toString()) as Record<string,unknown>;
   if(!msg||typeof msg!=='object')return;
-  if(msg.type==='resync'){peer.sent=false;peer.ui='';return;}
+  if(msg.type==='resync'){peer.stream=newStream(peer.stream.compact);return;}
   if(msg.type==='leave'){ws.close(1000,'Left');return;}
   if(peer.room){
     if(peer.player?.socket!==ws)return;
@@ -221,6 +240,7 @@ async function handle(ws:WebSocket,peer:Peer,data:Buffer,isBinary:boolean) {
       peer.room.players.filter(p=>p.socket).length>=2)start(peer.room);
     return;
   }
+  peer.stream=newStream(msg.sync===SYNC_VERSION);
   const name=typeof msg.name==='string'?msg.name.trim().slice(0,18):'';
   if(msg.type==='create'||msg.type==='practice'){
     const capacity=Number(msg.capacity??6);
@@ -267,7 +287,7 @@ async function handle(ws:WebSocket,peer:Peer,data:Buffer,isBinary:boolean) {
   r.players.push(p);attach(ws,peer,r,p);
 }
 wss.on('connection',ws=>{
-  const peer:Peer={busy:false,last:0,received:false,budget:0,window:Date.now(),previous:new Map(),baseline:0,sent:false,ui:'',lastAck:-1};
+  const peer:Peer={busy:false,last:0,received:false,budget:0,window:Date.now(),stream:newStream()};
   peers.set(ws,peer);
   const deadline=setTimeout(()=>{if(!peer.room)ws.close(4000,'Join timed out');},15_000);
   ws.on('error',()=>ws.terminate());
@@ -297,38 +317,22 @@ wss.on('connection',ws=>{
     }
   });
 });
-function sync(ws:WebSocket,peer:Peer,r:Room,p:Player){
-  if(ws.readyState!==WebSocket.OPEN)return;
-  if(ws.bufferedAmount>65_536){ws.terminate();return;}
-  if(ws.bufferedAmount>8192){peer.sent=false;peer.ui='';return;}
-  const keyframe=!peer.sent||r.tick%60===0;
-  let mask=0;
-  const records:Uint8Array[]=[];
-  for(const q of [...r.players].sort((a,b)=>a.seat-b.seat)){
-    const bytes=writeDriver(q),before=peer.previous.get(q.seat);
-    if(!keyframe&&before&&bytes.every((value,i)=>value===before[i]))continue;
-    peer.previous.set(q.seat,bytes);mask|=1<<q.seat;records.push(bytes);
+function sync(room:Room) {
+  const packet=roomFrame(room);
+  for (const player of room.players) {
+    const ws=player.socket;
+    if (!ws || ws.readyState!==WebSocket.OPEN) continue;
+    const peer=peers.get(ws);
+    if (!peer) continue;
+    if (ws.bufferedAmount>65_536) { ws.terminate(); continue; }
+    if (ws.bufferedAmount>8192) {
+      peer.stream=newStream(peer.stream.compact);
+      continue;
+    }
+    const {state,ui}=packet(peer.stream,player);
+    if (state) ws.send(state);
+    if (ui) ws.send(ui);
   }
-  if(mask||p.seq!==peer.lastAck){
-    const header=Buffer.alloc(HEADER);
-    header[0]=STATE;header.writeUInt16LE(r.tick,1);header.writeUInt16LE(keyframe?r.tick:peer.baseline,3);
-    header.writeUInt16LE(p.seq,5);header[7]=mask;header[8]=Number(keyframe);
-    ws.send(Buffer.concat([header,...records]));
-    peer.sent=true;peer.baseline=r.tick;peer.lastAck=p.seq;
-  }
-  const ui=JSON.stringify({type:'ui',players:r.players.map(q=>[q.seat,q.name,q.score,q.cart.reduce((a,b)=>a+b,0),q.forfeited,q===p ? 0 : packCart(q.cart)]),
-    powers:r.players.filter(q=>q.speedUntil>r.tick||q.powerShieldUntil>r.tick).map(q=>[q.seat,q.speedUntil,q.powerShieldUntil]),
-    order:p.order,cart:p.cart,delivered:p.delivered,delivery:p.delivery,
-    checkout:r.players.reduce((mask,q)=>{
-      const lane=q.socket&&q.delivery?driverCheckoutLane(q,r.arena):-1;
-      return lane<0?mask:mask|(1<<lane);
-    },0),sales:r.sales,
-    scans:r.players.filter(q=>q.socket&&q.delivery).map(q=>[q.seat,q.delivery]),
-    blasts:r.blasts,thunder:r.thunder,chickens:r.chickens.map(chickenSnapshot),flashSale:r.flashSale,
-    iceWave:r.iceWave,ice:r.players.flatMap(q=>q.ice && q.ice.until>r.tick ? [[q.seat,q.ice.until,q.ice.mode]] : []),
-    powerups:r.powerups.map(powerPickup),power:powerStatus(p),
-    stock:r.supplies.reduce((mask,t,i)=>mask|(t<=r.tick?1<<i:0),0),drops:r.drops.map(d=>[d.id,Math.round(d.x*256),Math.round(d.z*256),d.type,d.owner])});
-  if(ui!==peer.ui){peer.ui=ui;ws.send(ui);}
 }
 const keepAlive=setInterval(()=>{
   for(const ws of peers.keys())if(ws.readyState===WebSocket.OPEN)ws.ping();
@@ -351,7 +355,7 @@ setInterval(()=>{
     }else r.activity=now;
     if(r.phase!=='playing')continue;
     step(r);
-    if(r.tick%2===0)for(const p of r.players)if(p.socket){const peer=peers.get(p.socket);if(peer)sync(p.socket,peer,r,p);}
+    if(online && r.tick%2===0)sync(r);
     if(r.tick===MATCH_TICKS){
       for(const p of r.players)if(p.socket)send(p.socket,{type:'result',players:publicResult(r)});
       if(naka&&r.platform)void naka.reportResult({sessionId:r.platform.sessionId,startedAt:r.startedAt,endedAt:now,map:r.arena.id,

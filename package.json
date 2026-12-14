@@ -7,7 +7,8 @@
     "build": "npm run check:art && tsc --noEmit && vite build --base=./",
     "check:art": "node --experimental-strip-types scripts/check-art.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts",
-    "start": "node --experimental-strip-types server/index.ts"
+    "start": "node --experimental-strip-types server/index.ts",
+    "bench:network": "node --experimental-strip-types scripts/bench-network.ts"
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^5.3.1",
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@types/three": "0.173.0",
     "@types/ws": "8.18.2",
+    "sharp": "0.33.5",
     "typescript": "5.9.3",
     "vite": "7.3.7"
   }

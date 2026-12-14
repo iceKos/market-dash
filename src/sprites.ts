@@ -35,39 +35,65 @@ export function clearEdgeMatte(data: Uint8ClampedArray, width: number, left: num
   }
 }
 
+// The production build and raw PNG fallback use identical cell boundaries.
+export function measureFrames(spec: AtlasSpec, data: Uint8ClampedArray, width: number, height: number) {
+  const frames: SpriteFrame[] = [];
+  for (let row = 0; row < spec.rows; row++) for (let column = 0; column < spec.columns; column++) {
+    const index = row * spec.columns + column;
+    const left = Math.round(column / spec.columns * width);
+    const right = Math.round((column + 1) / spec.columns * width);
+    const top = Math.round((spec.rowEdges?.[row] ?? row / spec.rows) * height);
+    const bottom = Math.round((spec.rowEdges?.[row + 1] ?? (row + 1) / spec.rows) * height);
+    if (spec.matte) clearEdgeMatte(data, width, left, top, right, bottom, spec.matte);
+    let x0 = right, x1 = left - 1, y0 = bottom, y1 = top - 1;
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+      if (data[(y * width + x) * 4 + 3] < (spec.trimAlpha ?? 156)) continue;
+      x0 = Math.min(x, x0); x1 = Math.max(x, x1);
+      y0 = Math.min(y, y0); y1 = Math.max(y, y1);
+    }
+    const override = spec.frames?.[index];
+    const [x, y, w, h] = override?.crop ?? [x0, y0, Math.max(0, x1 - x0 + 1), Math.max(0, y1 - y0 + 1)];
+    if (w > 0 && h > 0 && (x < left || y < top || x + w > right || y + h > bottom)) {
+      throw new Error(`Sprite crop outside cell: ${spec.path} frame ${index}`);
+    }
+    frames.push({ x, y, w, h, pivot: override?.pivot ?? spec.pivot ?? [.5, 1], offset: override?.offset ?? [0, 0] });
+  }
+  return frames;
+}
+
+type PackedArt = Record<string,{ url:string; frames?:SpriteFrame[] }>;
+declare const __PACKED_ART__: PackedArt;
+const packed: PackedArt = typeof __PACKED_ART__ === 'undefined' ? {} : __PACKED_ART__;
+
+export function packedUrl(path:string) {
+  return artUrl(packed[path]?.url ?? path);
+}
+
 export function loadAtlas(spec: AtlasSpec): Atlas {
   const image = new Image();
+  let entry: PackedArt[string] | undefined = packed[spec.path];
+  image.decoding = 'async';
   const atlas: Atlas = { source: image, frames: [], ready: Promise.resolve() };
   atlas.ready = new Promise<void>((resolve, reject) => {
-    image.onerror = () => reject(new Error(`Cannot load sprite atlas: ${spec.path}`));
+    image.onerror = () => {
+      if (!entry) return reject(new Error(`Cannot load sprite atlas: ${spec.path}`));
+      entry = undefined;
+      image.src = artUrl(spec.path);
+    };
     image.onload = () => {
       try {
+        if (entry?.frames) {
+          atlas.frames = entry.frames;
+          resolve();
+          return;
+        }
         const surface = document.createElement('canvas');
         surface.width = image.width; surface.height = image.height;
         const ctx = surface.getContext('2d')!;
         ctx.drawImage(image, 0, 0);
         const pixels = ctx.getImageData(0, 0, image.width, image.height);
         const { data } = pixels;
-        for (let row = 0; row < spec.rows; row++) for (let column = 0; column < spec.columns; column++) {
-          const index = row * spec.columns + column;
-          const left = Math.round(column / spec.columns * image.width);
-          const right = Math.round((column + 1) / spec.columns * image.width);
-          const top = Math.round((spec.rowEdges?.[row] ?? row / spec.rows) * image.height);
-          const bottom = Math.round((spec.rowEdges?.[row + 1] ?? (row + 1) / spec.rows) * image.height);
-          if (spec.matte) clearEdgeMatte(data, image.width, left, top, right, bottom, spec.matte);
-          let x0 = right, x1 = left - 1, y0 = bottom, y1 = top - 1;
-          for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
-            if (data[(y * image.width + x) * 4 + 3] < (spec.trimAlpha ?? 156)) continue;
-            x0 = Math.min(x, x0); x1 = Math.max(x, x1);
-            y0 = Math.min(y, y0); y1 = Math.max(y, y1);
-          }
-          const override = spec.frames?.[index];
-          const [x, y, w, h] = override?.crop ?? [x0, y0, Math.max(0, x1 - x0 + 1), Math.max(0, y1 - y0 + 1)];
-          if (w > 0 && h > 0 && (x < left || y < top || x + w > right || y + h > bottom)) {
-            throw new Error(`Sprite crop outside cell: ${spec.path} frame ${index}`);
-          }
-          atlas.frames.push({ x, y, w, h, pivot: override?.pivot ?? spec.pivot ?? [.5, 1], offset: override?.offset ?? [0, 0] });
-        }
+        atlas.frames = measureFrames(spec, data, image.width, image.height);
         if (spec.matte) { ctx.putImageData(pixels, 0, 0); atlas.source = surface; }
         resolve();
       } catch (error) { reject(error); }
@@ -75,7 +101,7 @@ export function loadAtlas(spec: AtlasSpec): Atlas {
   });
   // Rendering can fall back while assets load. Keep failures visible in diagnostics.
   void atlas.ready.catch(error => console.error(error));
-  image.src = artUrl(spec.path);
+  image.src = packedUrl(spec.path);
   return atlas;
 }
 

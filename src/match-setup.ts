@@ -1,3 +1,4 @@
+import { packedUrl } from './sprites.ts';
 import { STAGE_ART, artUrl } from './art.ts';
 import { CHARACTERS } from '../shared/characters.ts';
 import { ARENAS } from '../shared/game.ts';
@@ -45,7 +46,6 @@ export function createMatchSetup(root: HTMLElement, actions: {
     const image = new Image();
     image.alt = '';
     image.decoding = 'async';
-    image.src = stagePreview(stage);
     const name = document.createElement('strong');
     name.textContent = ARENAS[stage].name;
     const count = document.createElement('span');
@@ -55,7 +55,7 @@ export function createMatchSetup(root: HTMLElement, actions: {
       if (snapshot?.phase === 'voting' && performance.now() < deadline) actions.vote(stage);
     };
     votingGrid.append(button);
-    return { stage, button, count };
+    return { stage, button, count, image };
   });
 
   function stopReveal() {
@@ -117,7 +117,7 @@ export function createMatchSetup(root: HTMLElement, actions: {
     button.setAttribute('aria-pressed', 'false');
     const portrait = new Image(84, 84);
     portrait.alt = '';
-    portrait.src = import.meta.env.BASE_URL + 'art/portraits/' + character.portrait + '.png';
+    portrait.src = packedUrl('art/portraits/' + character.portrait + '.png');
     const name = document.createElement('span');
     name.className = 'character-name';
     name.textContent = character.name;
@@ -172,7 +172,8 @@ export function createMatchSetup(root: HTMLElement, actions: {
         title.textContent = 'Vote for a stage';
         const ownVote = next.players.find(player => player.seat === seat)?.vote;
         const counts = countStageVotes(next.players.map(player => player.vote));
-        for (const { stage, button, count } of voteCards) {
+        for (const { stage, button, count, image } of voteCards) {
+          if (!image.src) image.src = stagePreview(stage);
           button.setAttribute('aria-pressed', String(stage === ownVote));
           count.textContent = counts[stage] + (counts[stage] === 1 ? ' vote' : ' votes');
         }

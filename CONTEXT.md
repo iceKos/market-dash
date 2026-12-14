@@ -1,6 +1,6 @@
 # Market Dash — บริบทสำหรับเปิดแชตใหม่
 
-อัปเดต 13 ธันวาคม 2026 (UTC) จากโค้ดและผลทดสอบบนเครื่อง
+อัปเดต 14 ธันวาคม 2026 (UTC) จากโค้ดและผลทดสอบบนเครื่อง
 
 **Market Dash** หรือ **รถเข็นตลาดแตก** เป็นเกมปาร์ตี้ 2.5D บนเว็บสำหรับ Naka Lite ผู้เล่น 2–6 คนเข็นรถเก็บของตาม Shopping List แล้วจอด Checkout เพื่อสแกนและทำคะแนน แข่งกัน 4 นาที มีห้องรหัสและโหมด **Play solo** สำหรับซ้อม ตัวเกมใช้ UI ภาษาอังกฤษและมีตัวละครสัตว์ให้เลือก 9 ตัว
 
@@ -49,11 +49,11 @@
 
 ## โค้ดที่ใช้บ่อย
 
-เกมใช้ TypeScript, Vite, Canvas 2.5D, Node.js และ WebSocket เซิร์ฟเวอร์ตัดสินการชน ไอเท็ม คะแนน และผลโหวต ไคลเอนต์คาดการณ์รถตัวเองและเกลี่ยตำแหน่งคู่แข่ง ข้อมูลการขับและตำแหน่งใช้ binary ส่วนรายการสินค้า ไอเท็ม สถานะ และคะแนนใช้ JSON
+เกมใช้ TypeScript, Vite, Canvas 2.5D, Node.js และ WebSocket เซิร์ฟเวอร์ตัดสินการชน ไอเท็ม คะแนน และผลโหวต ไคลเอนต์คาดการณ์รถตัวเองและเกลี่ยตำแหน่งคู่แข่ง ข้อมูลการขับและตำแหน่งใช้ binary ส่วนรายการสินค้า ไอเท็ม สถานะ และคะแนนใช้ JSON แบบส่งเฉพาะฟิลด์ที่เปลี่ยนใน protocol v2 ยังรองรับไคลเอนต์เดิม ดู [NETWORK.md](NETWORK.md) และรัน `npm run bench:network` เพื่อเทียบ payload
 
 | ส่วน | ไฟล์เริ่มต้น |
 | --- | --- |
-| ห้อง, Naka Lite, WebSocket และ health check | [server/index.ts](server/index.ts), [server/naka-platform.ts](server/naka-platform.ts) |
+| ห้อง, Naka Lite, WebSocket และ health check | [server/index.ts](server/index.ts), [server/sync.ts](server/sync.ts), [server/naka-platform.ts](server/naka-platform.ts) |
 | กติกา, การชน, Checkout, Flash Sale | [server/simulation.ts](server/simulation.ts), [shared/game.ts](shared/game.ts) |
 | กติกาไอเท็ม, โอกาสสุ่ม, เป้าหมายไก่ | [server/powerups.ts](server/powerups.ts), [shared/powerups.ts](shared/powerups.ts), [server/chickens.ts](server/chickens.ts) |
 | การโหวต, Next Stop, การเลือกตัวละคร | [shared/match-setup.ts](shared/match-setup.ts), [src/match-setup.ts](src/match-setup.ts) |
@@ -71,14 +71,15 @@
 ```sh
 npm ci
 npm run build
-HOST=127.0.0.1 PORT=5193 npm start
+HOST=127.0.0.1 PORT=5194 npm start
 ```
 
-เซิร์ฟเวอร์ทดสอบรันที่ [127.0.0.1:5193](http://127.0.0.1:5193/) ตอนอัปเดตไฟล์ พอร์ตปกติเมื่อไม่ตั้ง `PORT` คือ 5182 ใช้ `/healthz` เช็กเซิร์ฟเวอร์และ `/ws` สำหรับ WebSocket
+เซิร์ฟเวอร์ทดสอบรันที่ [127.0.0.1:5194](http://127.0.0.1:5194/) ตอนอัปเดตไฟล์ พอร์ตปกติเมื่อไม่ตั้ง `PORT` คือ 5182 ใช้ `/healthz` เช็กเซิร์ฟเวอร์และ `/ws` สำหรับ WebSocket
 
+- ขั้นตอน build ใช้ `sharp` ทำ WebP และคำนวณกรอบสไปรต์ล่วงหน้า พร้อมสร้าง Brotli/gzip เก็บต้นฉบับไว้ใน `public/` และต้อง build ใหม่เมื่อแก้งานภาพ
 - ใช้ **Play solo** ตรวจฉากและ Flash Sale ใช้สองแท็บเข้าห้องรหัสเดียวกันเพื่อทดสอบ multiplayer แบบ standalone ระบบโหวตและจองตัวละครอยู่ในขั้นตอน Naka Lite
-- [พรีวิวบนเครื่อง](http://127.0.0.1:5193/effects.html) เลือกได้ทั้ง 4 ด่าน สลับ **Play music** กับ **Mute music** ได้โดยไม่บันทึกทับค่าหน้าเกม กด **Movement** เพื่อเช็กเสียงเดิน กด **Pickup** เพื่อดูของเข้ารถ และ **Checkout** เพื่อดูการส่งของพร้อมคะแนนจำลอง มีพรีวิว Dash, โล่, Speed Boost, Spill bomb, Chicken chase, Thunderstorm และ Deep Freeze แยกจากแมตช์จริง
-- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 47 รายการ ทดสอบเสียงทั้ง 4 ด่านใน Solo เปิดห้องสองคนบนเครื่อง และลองโหมดลดการเคลื่อนไหวในหน้าพรีวิวขนาด 390×844 แล้ว
+- [พรีวิวบนเครื่อง](http://127.0.0.1:5194/effects.html) เลือกได้ทั้ง 4 ด่าน สลับ **Play music** กับ **Mute music** ได้โดยไม่บันทึกทับค่าหน้าเกม กด **Movement** เพื่อเช็กเสียงเดิน กด **Pickup** เพื่อดูของเข้ารถ และ **Checkout** เพื่อดูการส่งของพร้อมคะแนนจำลอง มีพรีวิว Dash, โล่, Speed Boost, Spill bomb, Chicken chase, Thunderstorm และ Deep Freeze แยกจากแมตช์จริง
+- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 54 รายการ ทดสอบเสียงทั้ง 4 ด่านใน Solo ทดสอบห้อง 6 คนบนเครื่องพร้อม reconnect และ resync และลองโหมดลดการเคลื่อนไหวในหน้าพรีวิวขนาด 390×844 แล้ว
 - โหมดแพลตฟอร์มใช้ `PLATFORM=naka`, `NAKA_API_URL` และ `NAKA_SERVER_KEY` ฝั่ง server ผลที่รอส่งเก็บใน `DATA_DIR` โดยค่าเริ่มต้นในโหมดนี้คือ `/data`
 
 เอกสารเพิ่มเติมอยู่ใน [README](README.md), [CONCEPT](CONCEPT.md) และ [NETWORK](NETWORK.md)

@@ -612,6 +612,19 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       playerEffects.reset();
       for (const driver of drivers) driver.visible = false;
     },
+    preloadStage(next: Arena) {
+      const nextArt = STAGE_ART[next.id];
+      let cached = stageCache.get(next.id);
+      if (!cached) {
+        cached = { atlases: Object.fromEntries(Object.entries(nextArt.atlases).map(([key, spec]) => [key, loadAtlas(spec)])) };
+        if (nextArt.backdrop) {
+          cached.backdrop = new Image();
+          cached.backdrop.src = artUrl(nextArt.backdrop.path);
+        }
+        stageCache.set(next.id, cached);
+      }
+      return cached;
+    },
     setArena(next: Arena) {
       if (next.id === arena.id) return;
       arena = next;
@@ -619,15 +632,7 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       this.resetMotion();
       flashSale = undefined;
       art = STAGE_ART[arena.id];
-      let cached = stageCache.get(arena.id);
-      if (!cached) {
-        cached = { atlases: Object.fromEntries(Object.entries(art.atlases).map(([key, spec]) => [key, loadAtlas(spec)])) };
-        if (art.backdrop) {
-          cached.backdrop = new Image();
-          cached.backdrop.src = artUrl(art.backdrop.path);
-        }
-        stageCache.set(arena.id, cached);
-      }
+      const cached = this.preloadStage(arena);
       stageAtlases = cached.atlases;
       backdrop = cached.backdrop;
       stockMask = (1 << arena.stock.length) - 1;
