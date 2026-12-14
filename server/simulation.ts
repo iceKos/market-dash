@@ -39,10 +39,9 @@ export function newPlayer(seat:number,name:string,arena=ARENAS.supermarket):Play
     speedUntil:0,powerShieldUntil:0,lastPowerId:0,lastPowerKind:PowerKind.Speed,powerBlocked:false,
     score:0,orders:0,delivered:Array(arena.goods.length).fill(0),cart:Array(arena.goods.length).fill(0),order:[...arena.orders[0]],delivery:0,forfeited:false,stunUntil:0};
 }
-function collect(p:Player,type:number,saleTypes:readonly number[]) {
-  const needed = Math.max(0, p.order[type] - p.delivered[type]);
-  const extra = Number(saleTypes.includes(type));
-  if (p.cart[type]>=needed+extra || p.cart.reduce((a,b)=>a+b,0)>=5) return false;
+function collect(p:Player,type:number) {
+  const needed = p.order[type] - p.delivered[type];
+  if (p.cart[type]>=needed || p.cart.reduce((a,b)=>a+b,0)>=5) return false;
   p.cart[type]++;
   return true;
 }
@@ -143,15 +142,16 @@ export function step(r: Room) {
     if(r.tick<p.landedEnd)p.flags|=HIT_LANDED;
     if(r.tick<p.impactEnd)p.flags|=HIT_TAKEN | (p.impactDirection << HIT_DIRECTION_SHIFT);
     if(!p.socket)continue;
-    for(const [i,s] of r.arena.stock.entries()) if(r.supplies[i]<=r.tick && near(p.x,p.z,s,0.72) && collect(p,s.type,saleTypes))r.supplies[i]=r.tick+90;
-    r.drops=r.drops.filter(d=>!(r.tick>=d.land&&(d.owner===p.seat||r.tick>=d.lock)&&near(p.x,p.z,d,0.72)&&collect(p,d.type,saleTypes)));
+    for(const [i,s] of r.arena.stock.entries()) if(r.supplies[i]<=r.tick && near(p.x,p.z,s,0.72) && collect(p,s.type))r.supplies[i]=r.tick+90;
+    r.drops=r.drops.filter(d=>!(r.tick>=d.land&&(d.owner===p.seat||r.tick>=d.lock)&&near(p.x,p.z,d,0.72)&&collect(p,d.type)));
     const lane=driverCheckoutLane(p,r.arena);
     if(lane<0||r.tick<=p.knockbackEnd||Math.hypot(p.vx,p.vz)>0.2||!p.cart.some(Boolean)){p.delivery=0;continue;}
     if(!p.delivery)p.delivery=r.tick;
     if(r.tick-p.delivery<CHECKOUT_TICKS)continue;
     for(let i=0;i<p.cart.length;i++){
-      p.delivered[i] = Math.min(p.order[i], p.delivered[i] + p.cart[i]);
-      p.score += p.cart[i] * 10 * (saleTypes.includes(i) ? FLASH_SALE_MULTIPLIER : 1);
+      const accepted = Math.min(p.cart[i], p.order[i] - p.delivered[i]);
+      p.delivered[i] += accepted;
+      p.score += accepted * 10 * (saleTypes.includes(i) ? FLASH_SALE_MULTIPLIER : 1);
       p.cart[i] = 0;
     }
     p.delivery=0;
