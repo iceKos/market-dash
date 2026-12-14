@@ -89,3 +89,26 @@ test('checkout ignores excess and unlisted items even in a stale sale cart',()=>
   assert.deepEqual(player.delivered,[1,0,0,0,0,0]);
   assert.ok(player.cart.every(count=>count===0));
 });
+
+test('Night Market: passing the bao next to the last Dim sum during ×2 leaves only one Dim sum in the cart',()=>{
+  const arena=ARENAS['night-market'];
+  const bao=3, dimSum=5;
+  const {room,player,index}=saleAt(arena,dimSum);
+  const bunIndex=arena.stock.findIndex(s=>s.type===bao);
+  const bun=arena.stock[bunIndex], basket=arena.stock[index];
+  player.orders=1;
+  player.order=[...arena.orders[1]];
+  player.delivered=[0,0,1,0,1,0,0]; // Taro tea and Fresh coconut already scanned.
+  player.heading=-Math.PI/2;
+  // Both pickup circles overlap on the front row of this stall.
+  player.x=(bun.x+basket.x)/2;
+  player.z=basket.z;
+  step(room);
+  assert.deepEqual(player.cart,[0,0,0,0,0,1,0]);
+  assert.equal(room.supplies[bunIndex],0);
+  assert.ok(room.supplies[index]>room.tick);
+  Object.assign(player,arena.pads[2]);
+  for(let i=0;i<=CHECKOUT_TICKS;i++)step(room);
+  assert.equal(player.score,40); // 20 for Dim sum and 20 for completing the order.
+  assert.equal(player.orders,2);
+});

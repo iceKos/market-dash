@@ -79,7 +79,7 @@ HOST=127.0.0.1 PORT=5195 npm start
 - ขั้นตอน build ใช้ `sharp` ทำ WebP และคำนวณกรอบสไปรต์ล่วงหน้า พร้อมสร้าง Brotli/gzip เก็บต้นฉบับไว้ใน `public/` และต้อง build ใหม่เมื่อแก้งานภาพ
 - ใช้ **Play solo** ตรวจฉากและ Flash Sale ใช้สองแท็บเข้าห้องรหัสเดียวกันเพื่อทดสอบ multiplayer แบบ standalone ระบบโหวตและจองตัวละครอยู่ในขั้นตอน Naka Lite
 - [พรีวิวบนเครื่อง](http://127.0.0.1:5195/effects.html) เลือกได้ทั้ง 4 ด่าน สลับ **Play music** กับ **Mute music** ได้โดยไม่บันทึกทับค่าหน้าเกม กด **Movement** เพื่อเช็กเสียงเดิน กด **Pickup** เพื่อดูของเข้ารถ และ **Checkout** เพื่อดูการส่งของพร้อมคะแนนจำลอง มีพรีวิว Dash, โล่, Speed Boost, Spill bomb, Chicken chase, Thunderstorm และ Deep Freeze แยกจากแมตช์จริง
-- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 65 รายการ ทดสอบเสียงทั้ง 4 ด่านใน Solo ทดสอบห้อง 6 คนบนเครื่องพร้อม reconnect และ resync และลองโหมดลดการเคลื่อนไหวในหน้าพรีวิวขนาด 390×844 แล้ว
+- `npm run build` ตรวจงานภาพ 80 ไฟล์ ตัวละคร 9 ตัว และ 4 ด่าน ก่อน TypeScript และ Vite ส่วน `npm test` ผ่านครบ 66 รายการ ทดสอบเสียงทั้ง 4 ด่านใน Solo ทดสอบห้อง 6 คนบนเครื่องพร้อม reconnect และ resync และลองโหมดลดการเคลื่อนไหวในหน้าพรีวิวขนาด 390×844 แล้ว
 - โหมดแพลตฟอร์มใช้ `PLATFORM=naka`, `NAKA_API_URL` และ `NAKA_SERVER_KEY` ฝั่ง server ผลที่รอส่งเก็บใน `DATA_DIR` โดยค่าเริ่มต้นในโหมดนี้คือ `/data`
 
 เอกสารเพิ่มเติมอยู่ใน [README](README.md), [CONCEPT](CONCEPT.md) และ [NETWORK](NETWORK.md)
