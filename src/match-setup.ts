@@ -42,6 +42,7 @@ export function createMatchSetup(root: HTMLElement, actions: {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'stage-vote-card';
+    button.dataset.stage = stage;
     button.setAttribute('aria-pressed', 'false');
     const image = new Image();
     image.alt = '';

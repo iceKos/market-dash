@@ -403,6 +403,9 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
 }
 .stage-reveal-panel { isolation: isolate; overflow: hidden; background: #173d33 }
 .stage-reveal-panel > img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 46% }
+/* Keep Seoul Tower above the stage in the wide crop of the square artwork. */
+.stage-vote-card[data-stage="seoul-pop-market"] img,
+.stage-reveal[data-stage="seoul-pop-market"] .stage-reveal-panel > img { object-position: center 23% }
 .stage-reveal-panel::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(15deg, #111a24e8 0%, #111a249e 21%, transparent 57%);
