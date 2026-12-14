@@ -1,0 +1,87 @@
+<!doctype html><html><meta charset="utf-8"><style>
+@font-face{font-family:Outfit;src:url(../../node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2);font-weight:100 900}
+*{box-sizing:border-box}body{margin:0;font-family:Outfit,Prompt,sans-serif;color:#122f28}
+main{width:1600px;height:900px;position:relative;overflow:hidden;padding:0 50px;background:radial-gradient(ellipse at 50% 65%,#228365,#0c503f 65%,#083b33)}
+main:before{content:"";position:absolute;inset:0 0 0 0;opacity:.04;background:repeating-linear-gradient(120deg,white,white 36px,transparent 36px,transparent 72px)}
+header,section,footer{position:relative}
+header{height:170px;display:flex;justify-content:space-between;align-items:center;padding-top:20px}
+header img{width:360px;filter:drop-shadow(0px 7px 0 #003f2a)}
+h1{font-weight:950;font-size:73px;letter-spacing:-2px;color:#fff4d8;text-shadow:0 6px #0a352d;margin:0;line-height:1.14}
+h1 em{font-style:normal;color:#ffcb4a}
+h1:before,h1:after{content:"✦";font-size:40px;color:#ffd761;vertical-align:10px;margin:0 20px}
+header div{width:360px;color:#fffbeb;font-weight:700;text-align:right;font-size:31px}
+header div b{color:#ffd872}
+header div span{padding:0 8px;color:#74c7a1}
+.top{position:absolute;inset:-29px 0 auto;display:flex;justify-content:center;filter:drop-shadow(0 6px 0 #092f2870)}
+.top i{flex:none;width:86px;height:59px;border-radius:0 0 22px 22px;background:linear-gradient(#fff8d9 70%,#efd4ac)}
+.top i:nth-child(odd){background:linear-gradient(#ff7b34 65%,#e75c20)}
+.story{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
+article,aside{background:#fff8e8;position:relative;box-shadow:0 9px 0 #093d32,0 1px 0 4px #0b4839}
+article{border-radius:30px;padding:9px;height:548px;text-align:center}
+.photo{height:363px;background:url(story.png) center/304% auto;border-radius:23px;position:relative}
+article:first-child .photo{background-position:.35% 47%}
+article:nth-child(2) .photo{background-position:50% 57%}
+article:nth-child(3) .photo{background-position:99.65% 51%}
+.n{position:absolute;left:18px;top:338px;border:5px solid #fff8e8;background:#ffb523;color:#243723;font-weight:950;font-size:50px;line-height:70px;width:80px;border-radius:50%;transform:rotate(-7deg);box-shadow:0 4px 0 #63330636}
+h2{margin:16px 0 5px;font-size:40px;font-weight:830;color:#0a5443;letter-spacing:-1px}
+p{margin:0;font-size:29px;line-height:1.24;color:#284b41;font-weight:550}
+footer{height:160px;margin-top:14px;color:white;display:flex;align-items:center;justify-content:space-between;gap:24px}
+.control{font-size:28px;font-weight:600;line-height:1.72;display:flex;gap:12px;align-items:center}
+kbd{background:#fffcdf;color:#13493d;padding:1px 14px;border-radius:10px;line-height:1.45;box-shadow:0 4px #e4c897;font-family:Outfit;font-weight:850;font-size:26px}
+footer .goal{font-size:34px;font-weight:800;line-height:1.25;text-align:right}
+footer strong{color:#fed257}
+.guide{display:grid;grid-template-columns:repeat(2,1fr);gap:21px 26px}
+aside{display:flex;align-items:center;gap:25px;overflow:hidden;height:185px;border-radius:27px}
+aside h2{font-size:38px;margin:0 0 6px;color:var(--ink);font-weight:820}
+aside p{font-size:28px;font-weight:530;line-height:1.25}
+.pic{height:100%;width:188px;display:flex;align-items:center;justify-content:center;position:relative;background:radial-gradient(ellipse at center,#fffdf0 0%,var(--bg) 85%);border-radius:0 60% 60% 0;flex-shrink:0}
+.pic:before,.pic:after{position:absolute;content:"✦";color:white;font-size:32px;left:11px;top:8px}
+.pic:after{left:auto;right:16px;top:auto;bottom:8px;font-size:24px}
+.symbol{position:relative;width:167px;height:167px;background:center/contain no-repeat;filter:drop-shadow(0 6px 3px #133e2929)}
+.i0 .symbol{background-image:url(../../public/art/speed-pickup.png);background-size:115%}
+.i1 .symbol,.i5 .symbol{background-image:url(../../public/art/market-extras.png);background-size:380%;background-position:50% 99%}
+.i2 .symbol{background-image:url(../../public/art/chicken-run.png);background-size:294%;background-position:0% 1%}
+.i3 .symbol{background-image:url(../../public/art/ice-pickup.png);background-size:126%;background-position:50% 61%}
+.i4 .symbol{background-image:url(../../public/art/thunder-pickup.png);background-size:112%}
+.i5 .symbol{background-position:92.6% 99%}
+.i5{background:#fff2ed}
+.footer-items{height:118px;font-size:30px;justify-content:center;gap:20px;font-weight:630}
+.sale{background:#ffcd45;color:#593810;padding:6px 22px 8px;border-radius:15px;font-weight:900;font-size:32px;transform:rotate(-2deg);box-shadow:0 5px #ce7623}
+:lang(th) h1{font-size:65px;letter-spacing:-1px;font-weight:800}
+:lang(th) article h2{font-size:37px;font-weight:750;margin:12px 0 0}
+:lang(th) aside h2{font-size:36px;margin-bottom:0}
+:lang(th) p{font-size:27px;line-height:1.4;font-weight:500}
+:lang(th) .control{font-size:26px}
+:lang(th) .goal{font-size:32px;line-height:1.4}
+:lang(th) .footer-items{font-size:28px}
+</style>
+<body><script>
+const text={
+th:{
+ title:'วิธี<span style="color:#ffcb4a">เล่น</span>', guide:'คู่มือ<em>ไอเทม</em>',time:'<b>2–6</b> คน <span>•</span> <b>4</b> นาที',
+ steps:[['ดูใบรายการ','เช็กของที่ยังขาดใน Shopping List<br>แล้วตามลูกศรไปร้านค้า'],['เข็นเก็บของ','เข็นผ่านของในรายการเพื่อเก็บ<br>กด Dash ชนคู่แข่งให้ของหล่น'],['จอดสแกน','จอดนิ่งในช่อง Checkout 1 วินาที<br>ได้ 10 แต้มต่อชิ้น ส่งครบใบรับเพิ่ม 20']],
+ controls:'<kbd>WASD</kbd> หรือ <kbd>↑ ↓ ← →</kbd> เคลื่อนที่　<kbd>Space</kbd> พุ่ง',
+ touch:'มือถือ ใช้จอยซ้ายบังคับทิศ แตะ Dash เพื่อพุ่ง',
+ goal:'หมดเวลา ใครแต้มสูงสุดชนะ!',
+ items:[['วิ่งเร็วขึ้น 50% นาน 4 วินาที','ใช้แซงคู่แข่งหรือรีบไปส่งของ'],['กันการโจมตีได้ 1 ครั้ง ภายใน 9 วินาที','โดนน้ำแข็งแล้วยังเข็นได้ครึ่งความเร็ว'],['ไก่ไล่คนที่ใกล้ที่สุดนานถึง 7 วินาที','ชนแล้วกระเด็น แต่ของยังอยู่ครบ'],['แช่แข็งคู่แข่งทุกคน 1.6 วินาที','กด Dash ไม่ได้ แต่ของยังอยู่ครบ'],['คู่แข่งที่ไม่มีโล่จะสตั๊น 2 วินาที','ของหายหมดรถ ต้องกลับไปเก็บใหม่'],['ออกจากวงสีชมพูก่อนระเบิดใน 7 วินาที','ถ้าของหล่น เก็บคืนได้ภายใน 15 วินาที']],
+ tip:'สแกนของในรายการจากร้านที่ร่วมโปรให้ทัน รับ 20 แต้มต่อชิ้น'
+},
+en:{
+ title:'HOW TO <em>PLAY</em>',guide:'ITEM <em>GUIDE</em>',time:'<b>2–6</b> players <span>•</span> <b>4</b> min',
+ steps:[['Check your list','Find the items you still need.<br>Follow the arrows to the stalls.'],['Fill your cart','Roll up to items to collect them.<br>Dash to make rivals drop items.'],['Check out','Park for 1s. Score 10 per item<br>plus 20 for a complete list.']],
+ controls:'<kbd>WASD</kbd> or <kbd>↑ ↓ ← →</kbd> Move　<kbd>Space</kbd> Dash',
+ touch:'On mobile, steer with the left stick and tap Dash.',
+ goal:'Highest score wins!',
+ items:[['Move 50% faster for 4 seconds.','Race to the next stall or checkout.'],['Blocks one hit for up to 9 seconds.','Deep Freeze still halves your speed.'],['Chases the nearest rival for up to 7s.','Knocks them back without spills.'],['Freezes rivals for 1.6 seconds.','No dashing. No lost items.'],['Stuns all unshielded rivals for 2s.','They must replace every item.'],['Run out of the pink ring within 7s.','Pick up spilled goods within 15 seconds.']],
+ tip:'Scan listed items from the featured stall before time runs out for 20 points each.'
+}};
+const labels=['Speed Boost','Shield','Chicken Chase','Deep Freeze','Thunderstorm','Spill Bomb'];
+const colors=[['#d4f583','#456d05'],['#90e5da','#116756'],['#ffda8f','#a5480e'],['#96deff','#075baa'],['#dcbbff','#682d91'],['#ffacca','#ae234b']];
+for(const lang of ['th','en'])for(const items of [false,true]){
+ const t=text[lang], main=document.createElement('main');main.lang=lang;main.id=lang+(items?'items':'how');
+ main.innerHTML='<div class="top">'+('<i></i>'.repeat(19))+'</div><header><img src="../../public/art/market-dash-logo.png"><h1>'+(items?t.guide:t.title)+'</h1><div>'+t.time+'</div></header>'+
+ (items?'<section class="guide">'+t.items.map((d,i)=>'<aside class="i'+i+'" style="--bg:'+colors[i][0]+';--ink:'+colors[i][1]+'"><div class="pic"><div class="symbol"></div></div><div><h2>'+labels[i]+'</h2><p>'+d.join('<br>')+'</p></div></aside>').join('')+'</section><footer class="footer-items"><span class="sale">Flash Sale ×2</span><span>'+t.tip+'</span></footer>':
+ '<section class="story">'+t.steps.map(([name,copy],i)=>'<article><div class="photo"></div><div class="n">'+(i+1)+'</div><h2>'+name+'</h2><p>'+copy+'</p></article>').join('')+'</section><footer><div><div class="control">'+t.controls+'</div><div class="control">'+t.touch+'</div></div><div class="goal"><strong>'+t.goal+'</strong></div></footer>');
+ document.body.append(main);
+}
+</script></body></html>
