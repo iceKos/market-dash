@@ -17,6 +17,7 @@ import type { Driver } from '../shared/protocol.ts';
 import { THUNDER_STUN_TICKS, BLAST_RADIUS, BLAST_TICKS, BOMB_WARNING_SECONDS, POWER_ART, PowerKind, CHICKEN_PHASE, ICE_TICKS, IceMode } from '../shared/powerups.ts';
 import type { Blast, PowerPickup, ThunderStrike, ChickenSnapshot, IceStatus, IceWave } from '../shared/powerups.ts';
 import { spriteDirection } from './mochi.ts';
+import { followCameraZ } from './camera.ts';
 
 import { CHARACTER_ART, COMMON_ART, CART_ART, STAGE_ART, SCENE_TILT, artUrl } from './art.ts';
 import { loadAtlas, drawSprite } from './sprites.ts';
@@ -56,7 +57,9 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
   if (!context) throw new Error('Canvas 2D is unavailable');
   const ctx = context;
   container.append(canvas);
-  const receipt = document.querySelector<HTMLElement>('#hud .order');
+  const hud = document.getElementById('hud');
+  const receipt = hud?.querySelector<HTMLElement>('.order');
+  const stick = document.getElementById('stick');
   const hudOverlays = document.querySelectorAll('.brand, .clock, .order, .scores, #flash-sale, #power-status, #power-notice, #hint, #stick, #dash, #audio-settings');
 
   const mochi = loadAtlas(CHARACTER_ART[0].atlas);
@@ -92,9 +95,15 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
   let width = 1;
   let height = 1;
   let pixelRatio = 1;
+  let controlsInset = 0;
   const resize = () => {
     width = Math.max(1, container.clientWidth);
     height = Math.max(1, container.clientHeight);
+    if (stick) {
+      // The HUD may still be hidden at startup. CSS includes the device safe area.
+      const style = getComputedStyle(stick);
+      controlsInset = (parseFloat(style.height) || 0) + (parseFloat(style.bottom) || 0);
+    }
     pixelRatio = Math.min(devicePixelRatio, 1.6);
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
@@ -701,10 +710,13 @@ export function market(container: HTMLElement, musicTime = (time:number) => time
       const wideHeight = seoul ? 16.5 : festival ? 15.65 : 14.3;
       const zoom = wide ? Math.min(width / (festival ? WIDTH : 28.9), height / wideHeight) : height / 14.4;
       const targetX = wide ? WIDTH / 2 : own?.x ?? WIDTH / 2;
-      const targetZ = wide ? (seoul ? 7.45 : festival ? 8.65 : 9.8) : Math.max(3, Math.min(17, (own?.z ?? 11) - 1.3));
+      const targetZ = wide ? (seoul ? 7.45 : festival ? 8.65 : 9.8)
+        : followCameraZ(own?.z ?? DEPTH / 2, height, zoom, controlsInset);
       const follow = reduced ? 1 : 1 - Math.exp(-7 * frameSeconds);
       focusX += (targetX - focusX) * follow;
       focusZ += (targetZ - focusZ) * follow;
+      // The driver moves into the usual notification area once the camera stops.
+      hud?.classList.toggle('near-checkout', !wide && !!own && own.z >= arena.spawns[0].z);
 
       ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       ctx.fillStyle = art.backdrop?.underlay ?? '#d9eddb';

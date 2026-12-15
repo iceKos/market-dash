@@ -469,6 +469,25 @@ body:has(#match-setup:not([hidden])) #scene { filter: brightness(.62) saturate(.
   #flash-sale { top: auto; bottom: max(160px, calc(env(safe-area-inset-bottom) + 150px)) }
 }
 
+@media (orientation: portrait) and ((pointer: coarse) or (max-width: 750px)) {
+  #game[data-phase="playing"] .audio-settings {
+    right: 50%; transform: translateX(50%); bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  #game[data-phase="playing"] .audio-panel { right: 50%; transform: translateX(50%) }
+  #power-status { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 40px); padding: 3px 6px }
+}
+
+@media (orientation: portrait) and (max-width: 640px) {
+  /* Stack temporary messages below the receipt while the driver is at checkout. */
+  #hud.near-checkout {
+    display: flex; flex-direction: column; gap: 8px; padding-top: calc(var(--edge) + 52px);
+  }
+  #hud.near-checkout .order { position: relative; top: auto }
+  #hud.near-checkout :is(#flash-sale, #power-notice) {
+    position: static; align-self: center; transform: none;
+  }
+}
+
 /* Leave the upper pickup lane visible below the receipt in the wide arena. */
 @media (min-width: 641px) and (min-aspect-ratio: 28/25) {
   .order {
